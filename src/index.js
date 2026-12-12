@@ -16,6 +16,9 @@ import {
   fetchTelegramBotInfo,
   setTelegramWebhook,
   setTelegramCommands,
+  normalizeNtfyTopic,
+  sendNtfyAlert,
+  sendNtfyNotice,
 } from './notify.js';
 import { handleTelegramWebhook } from './tgbot.js';
 import { MonitorStore } from './store.js';
@@ -207,6 +210,9 @@ export async function runPollCycle(env) {
     );
     const pushSubs = await store.getPushSubscriptions();
     const tg = await store.getTelegramRuntime(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
+    const ntfySubs = await store.getActiveNtfySubscribers();
+    const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
+    const publicNtfyTopic = normalizeNtfyTopic(env.NTFY_TOPIC || '');
 
     for (const ev of events) {
       const { pushPayload, telegramHtml } = formatAlertContent(ev);
@@ -223,6 +229,22 @@ export async function runPollCycle(env) {
             if (res.expired) await store.removePushSubscription(sub.endpoint);
           }),
       );
+
+      // Fan out ntfy.sh push alerts strictly for matching profiles (only on real changes)
+      const matchedSet = new Set(ev.matchedProfileIds || []);
+      const sentNtfyTopics = new Set();
+      const ntfyTargets = ntfySubs
+        .filter((sub) => sub.topic && matchedSet.has(sub.profile_id))
+        .map((sub) => sub.topic);
+      if (publicNtfyTopic && (tg.channelMode !== 'admin' || matchedSet.has('admin'))) {
+        ntfyTargets.push(publicNtfyTopic);
+      }
+      for (const topic of ntfyTargets) {
+        if (sentNtfyTopics.has(topic)) continue;
+        sentNtfyTopics.add(topic);
+        const res = await sendNtfyAlert({ topic, event: ev, baseUrl: ntfyBaseUrl });
+        if (res.ok) pushSent++;
+      }
 
       // Fan out Telegram alerts: personal DMs per profile + optional curated/all channel
       if (tg.botToken) {
@@ -592,6 +614,35 @@ export default {
           vapidKeys,
         );
         return json(res, res.ok ? 200 : 502);
+      }
+
+      if (path === '/api/ntfy/subscribe' && request.method === 'POST') {
+        const body = await request.json();
+        const profileId = sanitizeProfileId(body.profileId || getProfileId(request, url));
+        const cleanTopic = normalizeNtfyTopic(body.topic);
+        if (!cleanTopic) {
+          return json({ error: 'Topic must be 6–64 characters (letters, numbers, - or _)' }, 400);
+        }
+        const saved = await store.saveProfileNtfy(profileId, cleanTopic, true);
+        const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
+        if (body.explicit) {
+          ctx.waitUntil(
+            sendNtfyNotice({
+              topic: cleanTopic,
+              baseUrl: ntfyBaseUrl,
+              title: 'ICAI Batch Monitor — ntfy Linked!',
+              message: 'You will receive alerts here only when a new batch opens or seats change.',
+              tags: ['white_check_mark'],
+              click: url.origin,
+            }),
+          );
+        }
+        return json({ ntfy: { topic: saved.topic, active: Boolean(saved.active) } });
+      }
+
+      if (path === '/api/ntfy/subscribe' && request.method === 'DELETE') {
+        const profileId = getProfileId(request, url);
+        return json(await store.disableProfileNtfy(profileId));
       }
 
       if (path === '/api/admin/verify' && request.method === 'GET') {

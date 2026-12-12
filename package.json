@@ -1,7 +1,7 @@
 {
   "name": "icai-batch-monitor",
   "version": "1.0.0",
-  "description": "Live ICAI ICITSS & AICITSS batch launch and seat availability monitor on Cloudflare Workers & Pages with Web Push PWA, interactive Telegram Bot, and multi-device student profiles.",
+  "description": "Live ICAI ICITSS & AICITSS batch launch and seat availability monitor on Cloudflare Workers & Pages with interactive Telegram Bot, schedule tracking, and multi-device student profiles.",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -15,9 +15,10 @@
   },
   "scripts": {
     "dev": "npx wrangler dev",
+    "build:pages": "node pages/build.mjs",
     "deploy": "npx wrangler deploy",
-    "deploy:pages": "cd pages && npx wrangler pages deploy ../public --project-name icai-batch-monitor",
-    "lint": "node --check src/index.js && node --check src/store.js && node --check src/icai.js && node --check src/diff.js && node --check src/notify.js && node --check src/vapid.js && node --check src/auth.js && node --check src/tgbot.js && node --check public/app.js && node --check public/sw.js",
+    "deploy:pages": "npm run build:pages && cd pages && npx wrangler pages deploy ./dist --project-name icai-batch-monitor",
+    "lint": "node --check src/index.js && node --check src/store.js && node --check src/icai.js && node --check src/diff.js && node --check src/notify.js && node --check src/vapid.js && node --check src/auth.js && node --check src/tgbot.js && node --check public/app.js && node --check public/sw.js && node --check pages/build.mjs",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {

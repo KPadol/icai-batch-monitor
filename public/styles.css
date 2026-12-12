@@ -703,6 +703,37 @@ select:disabled {
   gap: 0.5rem;
 }
 
+.ntfy-steps {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.79rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.ntfy-steps a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.ntfy-steps a:hover {
+  text-decoration: underline;
+}
+
+.ntfy-input-row {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.ntfy-input-row input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Adapted from freefrontend-archive: 2023-pure-css-close-button */
 .split-close-btn {
   position: relative;

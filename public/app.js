@@ -49,6 +49,15 @@ const els = {
   regPinInput: document.getElementById('reg-pin-input'),
   lastCheckedLine: document.getElementById('last-checked-line'),
   alertBarDesc: document.getElementById('alert-bar-desc'),
+  ntfyBtn: document.getElementById('ntfy-btn'),
+  ntfyModal: document.getElementById('ntfy-modal'),
+  ntfyCloseBtn: document.getElementById('ntfy-close-btn'),
+  ntfyForm: document.getElementById('ntfy-form'),
+  ntfyTopicInput: document.getElementById('ntfy-topic-input'),
+  ntfyCopyBtn: document.getElementById('ntfy-copy-btn'),
+  ntfySaveBtn: document.getElementById('ntfy-save-btn'),
+  ntfyOpenLink: document.getElementById('ntfy-open-link'),
+  ntfyDisableBtn: document.getElementById('ntfy-disable-btn'),
   tgDmBtn: document.getElementById('tg-dm-btn'),
   tgDmLabel: document.getElementById('tg-dm-label'),
   regionSelect: document.getElementById('region-select'),
@@ -132,7 +141,7 @@ function formatPlainAlert(a) {
 
 function renderDashboard(data) {
   state.dashboard = data;
-  const { stats, pins, watches, alerts, telegram } = data;
+  const { stats, pins, watches, alerts, telegram, ntfy = {} } = data;
 
   els.countPins.textContent = pins.length;
   els.countWatches.textContent = watches.length;
@@ -156,16 +165,36 @@ function renderDashboard(data) {
     ? `Checked ${new Date(stats.lastPollAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
     : 'ICITSS · AICITSS';
 
+  const defaultTopic = `icai-${state.profileId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20)}`;
+  const activeTopic = ntfy.topic || defaultTopic;
+  if (document.activeElement !== els.ntfyTopicInput) {
+    els.ntfyTopicInput.value = activeTopic;
+  }
+  els.ntfyOpenLink.href = `https://ntfy.sh/${encodeURIComponent(activeTopic)}`;
+  els.ntfyBtn.classList.toggle('btn-pin-active', Boolean(ntfy.active));
+  els.ntfyBtn.textContent = ntfy.active ? 'ntfy Active ✓' : 'Phone Push (ntfy)';
+  els.ntfySaveBtn.textContent = ntfy.active ? 'Update Topic' : 'Enable Alerts';
+  els.ntfyDisableBtn.hidden = !ntfy.active;
+
   if (telegram.configured && telegram.botUsername) {
     els.tgDmBtn.hidden = false;
     els.tgDmBtn.href = `https://t.me/${encodeURIComponent(telegram.botUsername)}?start=${encodeURIComponent(state.profileId)}`;
     els.tgDmBtn.classList.toggle('is-active', Boolean(telegram.linkedToProfile));
     els.tgDmLabel.textContent = telegram.linkedToProfile ? 'Telegram Linked ✓' : 'Get Telegram Alerts ↗';
-    els.alertBarDesc.textContent = telegram.linkedToProfile
-      ? 'Telegram bot linked — alerts will arrive for your monitored batches & cities.'
-      : 'Receive instant batch launch & seat alerts on Telegram.';
+    if (telegram.linkedToProfile && ntfy.active) {
+      els.alertBarDesc.textContent = 'Telegram & ntfy alerts active — notified on batch launches & seat changes.';
+    } else if (telegram.linkedToProfile) {
+      els.alertBarDesc.textContent = 'Telegram bot linked — alerts will arrive for your monitored batches & cities.';
+    } else if (ntfy.active) {
+      els.alertBarDesc.textContent = `ntfy active (${ntfy.topic}) — mobile pings fire when batches or seats change.`;
+    } else {
+      els.alertBarDesc.textContent = 'Receive alerts on Telegram or free ntfy phone push only when batches or seats change.';
+    }
   } else {
     els.tgDmBtn.hidden = true;
+    els.alertBarDesc.textContent = ntfy.active
+      ? `ntfy active (${ntfy.topic}) — mobile pings fire when batches or seats change.`
+      : 'Use free ntfy phone push to get alerts only when batches or seats change.';
   }
 
   if (telegram.defaultChatId && !els.tgDefaultChatInput.value) {
@@ -563,6 +592,64 @@ async function init() {
       showToast('City watch removed.');
     } catch (err) {
       showToast(err.message, true);
+    }
+  });
+
+  // ntfy Modal Handlers
+  els.ntfyBtn.addEventListener('click', () => {
+    els.ntfyModal.hidden = false;
+  });
+
+  els.ntfyCloseBtn.addEventListener('click', () => {
+    els.ntfyModal.hidden = true;
+  });
+
+  els.ntfyTopicInput.addEventListener('input', () => {
+    const val = els.ntfyTopicInput.value.trim();
+    if (val) els.ntfyOpenLink.href = `https://ntfy.sh/${encodeURIComponent(val)}`;
+  });
+
+  els.ntfyCopyBtn.addEventListener('click', async () => {
+    const topic = els.ntfyTopicInput.value.trim();
+    if (!topic) return;
+    try {
+      await navigator.clipboard.writeText(topic);
+      showToast(`Copied topic "${topic}".`);
+    } catch {
+      showToast(`Topic: ${topic}`);
+    }
+  });
+
+  els.ntfyForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const topic = els.ntfyTopicInput.value.trim();
+    els.ntfySaveBtn.disabled = true;
+    try {
+      await api('/api/ntfy/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({ profileId: state.profileId, topic, explicit: true }),
+      });
+      await refreshDashboard();
+      els.ntfyModal.hidden = true;
+      showToast(`ntfy alerts active for "${topic}".`);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      els.ntfySaveBtn.disabled = false;
+    }
+  });
+
+  els.ntfyDisableBtn.addEventListener('click', async () => {
+    els.ntfyDisableBtn.disabled = true;
+    try {
+      await api('/api/ntfy/subscribe', { method: 'DELETE' });
+      await refreshDashboard();
+      els.ntfyModal.hidden = true;
+      showToast('ntfy alerts disabled.');
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      els.ntfyDisableBtn.disabled = false;
     }
   });
 

@@ -5,6 +5,7 @@ node_modules/
 # Build & Wrangler local state
 .wrangler/
 pages/.wrangler/
+pages/dist/
 dist/
 build/
 coverage/

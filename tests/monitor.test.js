@@ -12,6 +12,8 @@ import {
   formatBatchDetailsLines,
   isChannelMemberStatus,
   matchesSubscriberScope,
+  normalizeNtfyTopic,
+  buildNtfyMessage,
   shortHash8,
 } from '../src/notify.js';
 import {
@@ -259,4 +261,30 @@ test('generateVapidKeys works with @block65/webcrypto-web-push buildPushPayload'
   assert.ok(req.headers.authorization.startsWith('vapid t='));
   assert.equal(req.headers['content-encoding'], 'aes128gcm');
   assert.ok(req.body.byteLength > 0);
+});
+
+test('normalizeNtfyTopic and buildNtfyMessage format change alerts cleanly', () => {
+  assert.equal(normalizeNtfyTopic('https://ntfy.sh/icai-kartik-1'), 'icai-kartik-1');
+  assert.equal(normalizeNtfyTopic('icai_alerts_2027'), 'icai_alerts_2027');
+  assert.equal(normalizeNtfyTopic('bad'), null);
+  assert.equal(normalizeNtfyTopic('has spaces!'), null);
+
+  const payload = buildNtfyMessage({
+    eventType: 'SEAT_REOPENED',
+    batchNo: 'AdvICITSSMCS__MUMBAI_196',
+    pouName: 'MUMBAI',
+    courseName: 'MCS',
+    prevSeats: 0,
+    newSeats: 3,
+    fromDate: '04/01/2027',
+    toDate: '22/01/2027',
+    batchTime: '8-0-AM to 2-0-PM',
+    openFor: 'General',
+    createdAt: '2026-12-13T00:00:00Z',
+  });
+  assert.equal(payload.priority, 5);
+  assert.deepEqual(payload.tags, ['rotating_light']);
+  assert.match(payload.message, /0 -> 3 seats/);
+  assert.match(payload.message, /Dates: 04\/01\/2027 to 22\/01\/2027/);
+  assert.match(payload.message, /Timing: 8-0-AM to 2-0-PM/);
 });

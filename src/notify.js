@@ -312,3 +312,84 @@ export async function setTelegramWebhook(botToken, webhookUrl) {
   }
   return data;
 }
+
+export function normalizeNtfyTopic(raw = '') {
+  const clean = String(raw || '').trim().replace(/^https?:\/\/[^/]+\//i, '');
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(clean)) return null;
+  return clean;
+}
+
+export function buildNtfyMessage(event) {
+  const { title } = formatAlertContent(event);
+  const seats = Number(event.newSeats ?? 0);
+  const prev = event.prevSeats !== null && event.prevSeats !== undefined ? Number(event.prevSeats) : null;
+  const seatsText = prev !== null ? `${prev} -> ${seats} seats` : `${seats} seats`;
+  const dates = event.fromDate
+    ? `${event.fromDate}${event.toDate ? ` to ${event.toDate}` : ''}`
+    : '';
+  const lines = [
+    `Batch: ${event.batchNo}`,
+    `Seats: ${seatsText}`,
+    `City: ${event.pouName || 'ICAI Center'}`,
+    `Course: ${event.courseName || 'ICITSS / AICITSS'}`,
+  ];
+  if (dates) lines.push(`Dates: ${dates}`);
+  if (event.batchTime) lines.push(`Timing: ${event.batchTime}`);
+  if (event.openFor) lines.push(`Open For: ${event.openFor}`);
+
+  let priority = 3;
+  let tags = ['bar_chart'];
+  if (event.eventType === 'SEAT_REOPENED') {
+    priority = 5;
+    tags = ['rotating_light'];
+  } else if (event.eventType === 'NEW_BATCH') {
+    priority = 4;
+    tags = ['sparkles'];
+  } else if (event.eventType === 'BATCH_FULL') {
+    priority = 3;
+    tags = ['lock'];
+  }
+
+  return {
+    title,
+    message: lines.join('\n'),
+    priority,
+    tags,
+    click: ICAI_URL,
+    actions: [{ action: 'view', label: 'Open ICAI Portal', url: ICAI_URL, clear: true }],
+  };
+}
+
+export async function sendNtfyNotice({ topic, title, message, priority = 3, tags = ['bell'], click = ICAI_URL, actions, baseUrl = 'https://ntfy.sh' }) {
+  const cleanTopic = normalizeNtfyTopic(topic);
+  if (!cleanTopic) return { ok: false, error: 'Invalid ntfy topic' };
+  const url = baseUrl.replace(/\/+$/, '');
+  try {
+    const payload = {
+      topic: cleanTopic,
+      title,
+      message,
+      priority,
+      tags,
+      click,
+    };
+    if (Array.isArray(actions) && actions.length) payload.actions = actions;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+    return {
+      ok: res.ok,
+      status: res.status,
+      error: res.ok ? null : await res.text().catch(() => `HTTP ${res.status}`),
+    };
+  } catch (err) {
+    return { ok: false, status: 0, error: err?.message || String(err) };
+  }
+}
+
+export async function sendNtfyAlert({ topic, event, baseUrl = 'https://ntfy.sh' }) {
+  const payload = buildNtfyMessage(event);
+  return sendNtfyNotice({ topic, baseUrl, ...payload });
+}

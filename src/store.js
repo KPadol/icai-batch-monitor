@@ -97,6 +97,15 @@ export class MonitorStore extends DurableObject {
         created_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS ntfy_subscribers (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT UNIQUE NOT NULL,
+        topic TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS alert_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         event_type TEXT NOT NULL,
@@ -373,6 +382,10 @@ export class MonitorStore extends DurableObject {
       .exec('SELECT chat_id FROM telegram_subscribers WHERE profile_id = ? AND active = 1 LIMIT 1', pid)
       .toArray()[0];
 
+    const ntfyRow = this.sql
+      .exec('SELECT topic, active FROM ntfy_subscribers WHERE profile_id = ? LIMIT 1', pid)
+      .toArray()[0] || null;
+
     const storedBotToken = this.getMeta('tg_bot_token');
     const storedBotUser = this.getMeta('tg_bot_username') || '';
     const storedDefaultChat = this.getMeta('tg_default_chat_id') || '';
@@ -403,6 +416,10 @@ export class MonitorStore extends DurableObject {
         channelUrl: storedChannelUrl,
         channelMode,
         linkedToProfile: Boolean(tgLinkedRow),
+      },
+      ntfy: {
+        topic: ntfyRow?.topic || '',
+        active: Boolean(ntfyRow?.active),
       },
     };
   }
@@ -608,6 +625,38 @@ export class MonitorStore extends DurableObject {
         .toArray()
         .map((r) => ({ ...r, scope: JSON.parse(r.scope_json || '{"mode":"profile"}') })),
     };
+  }
+
+  saveProfileNtfy(profileId, topic, active = true) {
+    const pid = profileId || 'admin';
+    const nowIso = new Date().toISOString();
+    const id = `ntfy::${pid}`;
+    this.sql.exec(
+      `INSERT INTO ntfy_subscribers (id, profile_id, topic, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(profile_id) DO UPDATE SET
+         topic = CASE WHEN excluded.topic != '' THEN excluded.topic ELSE ntfy_subscribers.topic END,
+         active = excluded.active,
+         updated_at = excluded.updated_at`,
+      id,
+      pid,
+      topic || '',
+      active ? 1 : 0,
+      nowIso,
+      nowIso,
+    );
+    return this.sql.exec('SELECT profile_id, topic, active FROM ntfy_subscribers WHERE profile_id = ?', pid).one();
+  }
+
+  disableProfileNtfy(profileId) {
+    const pid = profileId || 'admin';
+    const nowIso = new Date().toISOString();
+    this.sql.exec('UPDATE ntfy_subscribers SET active = 0, updated_at = ? WHERE profile_id = ?', nowIso, pid);
+    return { ok: true, profileId: pid, active: false };
+  }
+
+  getActiveNtfySubscribers() {
+    return this.sql.exec('SELECT profile_id, topic FROM ntfy_subscribers WHERE active = 1').toArray();
   }
 
   registerTelegramSubscriber({ chatId, profileId = '', label = '', scope = { mode: 'profile' } }) {

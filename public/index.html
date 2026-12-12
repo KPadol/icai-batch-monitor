@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#09090b" />
-  <meta name="description" content="Auto-check ICAI ICITSS &amp; AICITSS batch launches and seat openings with instant Web Push PWA &amp; Telegram alerts." />
+  <meta name="description" content="Auto-check ICAI ICITSS &amp; AICITSS batch launches and seat openings with instant Telegram Bot &amp; channel alerts." />
   <link rel="canonical" href="https://icai-batch-monitor.pages.dev/" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="ICAI Batch Monitor — Live Seat &amp; Batch Alerts" />
-  <meta property="og:description" content="Get instant Web Push PWA and Telegram alerts when new ICAI batches open or cancelled seats free up." />
+  <meta property="og:description" content="Get instant Telegram Bot and channel alerts when new ICAI batches open or cancelled seats free up." />
   <meta property="og:url" content="https://icai-batch-monitor.pages.dev/" />
   <meta property="og:image" content="https://icai-batch-monitor.pages.dev/social-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -58,10 +58,11 @@
     <!-- Slim Telegram Alert Bar -->
     <section class="alert-bar" aria-label="Telegram alerts">
       <div class="alert-bar-copy">
-        <p id="alert-bar-desc">Receive instant batch launch &amp; seat alerts on Telegram.</p>
+        <p id="alert-bar-desc">Receive alerts on Telegram or free ntfy phone push only when batches or seats change.</p>
       </div>
 
       <div class="alert-bar-controls">
+        <button type="button" id="ntfy-btn" class="btn btn-ghost">Phone Push (ntfy)</button>
         <a
           id="tg-dm-btn"
           href="#"
@@ -281,6 +282,39 @@
           </div>
         </form>
       </div>
+    </div>
+  </div>
+
+  <!-- Free ntfy Mobile Push Modal -->
+  <div id="ntfy-modal" class="admin-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="ntfy-modal-title">
+    <div class="admin-dialog">
+      <div class="admin-head">
+        <div>
+          <h2 id="ntfy-modal-title">Phone Push via ntfy</h2>
+          <p class="muted">Free instant mobile alerts — no login, only pings on actual changes.</p>
+        </div>
+        <button type="button" id="ntfy-close-btn" class="split-close-btn" aria-label="Close"></button>
+      </div>
+
+      <ol class="ntfy-steps">
+        <li>Install the free <strong>ntfy</strong> app (<a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener noreferrer">Android</a> · <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener noreferrer">iOS</a>) and tap <strong>+</strong> to subscribe to your topic below.</li>
+        <li>Tap <strong>Enable Alerts</strong> — notifications fire only when a new batch opens or seats change.</li>
+      </ol>
+
+      <form id="ntfy-form" class="admin-form">
+        <label class="field">
+          <span>Your Private Topic Name</span>
+          <div class="ntfy-input-row">
+            <input type="text" id="ntfy-topic-input" placeholder="e.g. icai-kartik-alerts" pattern="[A-Za-z0-9_-]{6,64}" required />
+            <button type="button" id="ntfy-copy-btn" class="btn btn-ghost">Copy</button>
+          </div>
+        </label>
+        <div class="admin-actions">
+          <button type="submit" id="ntfy-save-btn" class="btn-minimal">Enable Alerts</button>
+          <a id="ntfy-open-link" href="https://ntfy.sh" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Open in ntfy ↗</a>
+          <button type="button" id="ntfy-disable-btn" class="btn btn-ghost" hidden>Disable</button>
+        </div>
+      </form>
     </div>
   </div>
 

@@ -5,7 +5,7 @@
 <h1 align="center">ICAI Batch Monitor</h1>
 
 <p align="center">
-  Real-time ICITSS &amp; AICITSS batch launch and seat reopening monitor for CA students, powered by Cloudflare Workers, Pages, Web Push PWA, and an interactive Telegram Bot.
+  Real-time ICITSS &amp; AICITSS batch launch and seat reopening monitor for CA students, powered by Cloudflare Workers, Pages, and an interactive Telegram Bot.
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 ## Live Links
 
-- **Web App (PWA):** https://icai-batch-monitor.pages.dev
+- **Web App:** https://icai-batch-monitor.pages.dev
 - **Telegram Alert Channel:** https://t.me/icaibatchalerts
 - **Interactive Telegram Bot:** https://t.me/icai_batch_monitor_bot
 
@@ -29,32 +29,32 @@
 
 - **No manual refreshing:** ICAI's registration portal (`launchbatchdetail.aspx`) uses stateful ASP.NET WebForms postbacks without an official webhook or alert feed.
 - **Instant seat-reopening catches:** Cancelled seats (`0 → >0`) get snapped up within minutes; the 2-minute Cloudflare Cron Trigger catches them automatically.
-- **Zero-noise per-student alerts:** Every student tracks only their own cities, courses, and pinned batches across Web Push and Telegram, while the backend deduplicates checks across all users.
+- **Zero-noise per-student alerts:** Every student tracks only their own cities, courses, and monitored batches in their personal Telegram Bot & `@icaibatchalerts`, while the backend deduplicates checks across all users.
 
 ## Features
 
-- **City + Course Watch:** Monitor any `Region → City (POU) → Course` (or **All Courses in City**) for brand-new batch launches without false alarms on existing batches.
-- **Multi-Batch Seat Tracking ("To Monitor Batch"):** Pin one or multiple specific batches across cities to get notified on `0 → >0` reopenings, seat drops, or full (`0`) status.
-- **Native Web Push PWA:** RFC 8291 encrypted VAPID Web Push directly to Android, Desktop, and iOS Home Screen PWAs.
-- **Interactive Telegram Bot (`@icai_batch_monitor_bot`):** Full in-bot Region → City → Course → Batch setup (`/start`, `/watch`, `/list`, `/stop`), `@icaibatchalerts` channel membership precondition gate, and instant confirmations on web changes.
-- **Multi-Device Student Profiles:** Zero-login guest mode, `?p=<profile_id>` sync link, or salted SHA-256 `username + passcode` sign-in across phone and laptop.
+- **Monitoring Batches in City (`+ Monitor City`):** Watch any `Region → City (POU) → Course` (or **All Courses in City**) for brand-new batch launches without false alarms on existing batches.
+- **Currently Monitoring (Seat & Schedule Tracking):** Monitor one or multiple specific batches across cities with live seat counts, Start/End dates, and batch timings — get notified on `0 → >0` reopenings, seat drops, or full (`0`) status.
+- **Interactive Telegram Bot (`@icai_batch_monitor_bot`):** 1-click linking (`Get Telegram Alerts ↗`), full in-bot Region → City → Course → Batch setup (`/start`, `/watch`, `/list`, `/stop`), `@icaibatchalerts` channel membership precondition gate, and instant confirmations on web changes.
+- **Free Phone Push (`ntfy.sh`):** Zero-signup mobile notifications on Android/iOS via a private per-profile topic (`Phone Push (ntfy)`), triggered only when batches open or seats change.
+- **Clean Minimalist UI & Multi-Device Sync:** Dark-mode interface polished via `/polishfrontend`, zero-login guest mode, `?p=<profile_id>` sync link, or salted SHA-256 `username + passcode` sign-in across phone and laptop.
 - **Edge Speed & Resilience:** Parallelized course queries, 24-hour Edge SQLite + `localStorage` POU caching, and automatic `5xx` retry backoff.
 
 ## Architecture
 
 ```text
-Student Browser / PWA ──▶ Cloudflare Pages (icai-batch-monitor.pages.dev)
+Student Browser ───────▶ Cloudflare Pages (icai-batch-monitor.pages.dev)
                                  │  Service Binding (/api/*)
                                  ▼
 Telegram Bot / Cron ──▶ Cloudflare Worker (src/index.js)
   (every 2 mins)         ├── ASP.NET WebForms Scraper (src/icai.js) ──▶ ICAI Portal
                          ├── SQLite Durable Object (src/store.js)
-                         └── VAPID Web Push + Telegram API (src/notify.js, src/tgbot.js)
+                         └── Telegram Bot + ntfy.sh Push (src/notify.js, src/tgbot.js)
 ```
 
 ## Tech Stack
 
-`Cloudflare Workers` · `Cloudflare Pages` · `Durable Objects (SQLite)` · `Web Push (RFC 8291)` · `Telegram Bot API` · `HTML5 / CSS3 / Vanilla JS` · `Node Test Runner`
+`Cloudflare Workers` · `Cloudflare Pages` · `Durable Objects (SQLite)` · `Telegram Bot API` · `ntfy.sh Push` · `HTML5 / CSS3 / Vanilla JS` · `Node Test Runner`
 
 ## Quick Start
 
@@ -88,6 +88,13 @@ npm run deploy
 npm run deploy:pages
 ```
 
+### Cloudflare Git Auto-Deploy
+
+To have Cloudflare automatically build and deploy on every push to `main`:
+
+- **Backend Worker (`icai-batch-monitor`):** In Cloudflare Dashboard → **Workers & Pages** → `icai-batch-monitor` → **Settings → Build → Connect Git repository** (`KPadol/icai-batch-monitor`, root `/`, deploy command `npx wrangler deploy`).
+- **Frontend Pages (`icai-batch-monitor.pages.dev`):** Import `KPadol/icai-batch-monitor` in Cloudflare Pages with **Root directory** `pages`, **Build command** `node build.mjs`, **Build output directory** `dist`, and bind `MONITOR_WORKER` → `icai-batch-monitor`.
+
 ## Project Structure
 
 ```text
@@ -97,12 +104,12 @@ npm run deploy:pages
 │   ├── store.js      # Durable Object SQLite schema, caching & profile storage
 │   ├── icai.js       # ASP.NET WebForms ViewState session & parallel GridView scraper
 │   ├── diff.js       # Snapshot diffing for new batches & seat transitions
-│   ├── notify.js     # VAPID Web Push & Telegram message/membership helpers
+│   ├── notify.js     # Telegram Bot formatting, delivery & membership helpers
 │   ├── tgbot.js      # Interactive Telegram inline menu & command handler
 │   ├── auth.js       # Salted SHA-256 passcode hashing & handle normalization
-│   └── vapid.js      # Native WebCrypto P-256 VAPID keypair generator
-├── public/           # Installable PWA frontend, Service Worker & manifest
-├── pages/            # Cloudflare Pages config & /api/* Service Binding proxy
+│   └── vapid.js      # WebCrypto P-256 VAPID keypair helper (optional backend support)
+├── public/           # Minimalist student dashboard, static assets & icons
+├── pages/            # Cloudflare Pages config, build.mjs & /api/* Service Binding proxy
 ├── tests/            # Node unit tests (npm test)
 ├── assets/           # Brand logos & social preview card
 └── .github/          # CI workflow, Dependabot, PR & issue templates
