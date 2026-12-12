@@ -625,6 +625,20 @@ select:disabled {
   word-break: break-word;
 }
 
+.pin-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28rem;
+  margin-top: 0.1rem;
+}
+
+.pin-schedule {
+  margin-top: 0.08rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
 .empty-item {
   padding: 1rem 0.75rem;
   text-align: center;

@@ -76,35 +76,39 @@ function courseNameFor(courseId) {
 }
 
 function formatTelegramSummary(summary, originUrl) {
-  const parts = ['✅ <b>Your ICAI Batch Monitor</b>'];
-
-  if (summary.watches.length) {
-    parts.push('\n<b>Watched Cities (New Batch Alerts):</b>');
-    for (const w of summary.watches) {
-      parts.push(`• <b>${escapeTgHtml(w.pou_name)}</b> — ${escapeTgHtml(w.course_name)}`);
-    }
-  } else {
-    parts.push('\n<b>Watched Cities:</b> <i>None yet</i>');
-  }
+  const parts = ['✅ <b>Connected to Your ICAI Batch Monitor</b>'];
 
   if (summary.pins.length) {
-    parts.push('\n<b>Monitored Batches (Seat Alerts)</b>');
+    parts.push('\n📌 <b>Currently Monitoring (Seat Change Alerts)</b>');
     for (const p of summary.pins) {
-      const dates = p.from_date ? `${escapeTgHtml(p.from_date)}${p.to_date ? ` → ${escapeTgHtml(p.to_date)}` : ''}` : '';
-      const meta = [
+      const dates = p.from_date ? `${escapeTgHtml(p.from_date)}${p.to_date ? ` – ${escapeTgHtml(p.to_date)}` : ''}` : '';
+      const loc = [
         p.pou_name ? escapeTgHtml(p.pou_name) : '',
         p.course_name ? escapeTgHtml(p.course_name) : '',
-        p.batch_time ? escapeTgHtml(p.batch_time) : '',
-        dates,
+      ].filter(Boolean).join(' · ');
+      const schedule = [
+        dates ? `🗓 ${dates}` : '',
+        p.batch_time ? `⏰ ${escapeTgHtml(p.batch_time)}` : '',
         p.open_for ? escapeTgHtml(p.open_for) : '',
       ].filter(Boolean).join(' · ');
-      parts.push(`• <code>${escapeTgHtml(p.batch_no)}</code> — <b>${escapeTgHtml(p.last_seats ?? 0)} seats</b>\n  <i>${meta}</i>`);
+      parts.push(
+        `• <code>${escapeTgHtml(p.batch_no)}</code> — <b>${escapeTgHtml(p.last_seats ?? 0)} seats</b>${loc ? `\n  📍 ${loc}` : ''}${schedule ? `\n  ${schedule}` : ''}`,
+      );
     }
   } else {
-    parts.push('\n<b>Monitored Batches:</b> <i>None yet</i>');
+    parts.push('\n📌 <b>Currently Monitoring:</b> <i>No specific batches selected yet</i>');
   }
 
-  parts.push(`\n🔗 <a href="${originUrl}">Open Dashboard</a> • /list · /stop`);
+  if (summary.watches.length) {
+    parts.push('\n🏙️ <b>Monitoring Batches in City (New Launch Alerts)</b>');
+    for (const w of summary.watches) {
+      parts.push(`• <b>${escapeTgHtml(w.pou_name)}</b> — Alerts when new ${escapeTgHtml(w.course_name)} batches open`);
+    }
+  } else {
+    parts.push('\n🏙️ <b>Monitoring Batches in City:</b> <i>No cities selected yet</i>');
+  }
+
+  parts.push(`\n🔗 <a href="${originUrl}">Open Website</a> • /watch (Add Alerts) · /list (Manage) · /stop`);
   return parts.join('\n');
 }
 
@@ -434,7 +438,7 @@ export default {
         const seededCount = initialBatches ? initialBatches.length : 0;
         const previewBatches = Array.isArray(initialBatches) ? initialBatches.slice(0, 8) : [];
         const watchMsgParts = [
-          '👀 <b>Added City Watch</b>',
+          '🏙️ <b>Monitoring Batches in City (New Launch Alerts)</b>',
           `• <b>City:</b> ${escapeTgHtml(saved.pou_name)} (${escapeTgHtml(saved.region_name)})`,
           `• <b>Course:</b> ${escapeTgHtml(saved.course_name)}`,
         ];
@@ -468,7 +472,7 @@ export default {
               store,
               env,
               profileId,
-              `🗑️ <b>Removed City Watch</b>\n• <b>City:</b> ${escapeTgHtml(res.watch.pou_name)}\n• <b>Course:</b> ${escapeTgHtml(res.watch.course_name)}`,
+              `🗑️ <b>Stopped Monitoring Batches in City</b>\n• <b>City:</b> ${escapeTgHtml(res.watch.pou_name)}\n• <b>Course:</b> ${escapeTgHtml(res.watch.course_name)}`,
             ),
           );
         }
@@ -490,7 +494,7 @@ export default {
             env,
             profileId,
             [
-              '📌 <b>Monitoring Batch Seats</b>',
+              '📌 <b>Added to Currently Monitoring</b>',
               '',
               formatBatchDetailsLines({ ...saved, seatsLabel: `${saved.last_seats} seats` }),
               '',
@@ -512,7 +516,7 @@ export default {
               env,
               profileId,
               [
-                '✖️ <b>Stopped Monitoring Batch</b>',
+                '✖️ <b>Removed from Currently Monitoring</b>',
                 '',
                 formatBatchDetailsLines({ ...res.pin, seatsLabel: `${res.pin.last_seats} seats` }),
               ].join('\n'),
@@ -672,21 +676,26 @@ export default {
         const welcomeHtml = [
           '📌 <b>Welcome to ICAI Batch Alerts!</b>',
           '',
-          'This channel posts live ICITSS / AICITSS updates every 2 minutes when new batches launch or cancelled seats reopen (0 → &gt;0).',
+          'This channel posts live ICITSS / AICITSS updates every 2 minutes whenever new batches launch or cancelled seats reopen (0 → &gt;0).',
           '',
-          '🎯 <b>Want alerts ONLY for your city &amp; batches?</b>',
-          '1. Make sure you have joined this channel.',
-          '2. Tap <b>Set Up My Personal Alerts</b> below (auto-starts the bot).',
-          '3. Pick your <b>Region → City → Course</b> or monitor specific batches.',
+          '🎯 <b>Want Personal Alerts Only for Your City &amp; Batches?</b>',
+          '1. Stay joined to this channel.',
+          '2. Tap <b>🤖 Set Up My Personal Alerts</b> below to start the bot.',
+          '3. Use either or both alert modes:',
+          '   • <b>Currently Monitoring</b> — Track seat changes in a specific batch (Start/End dates &amp; timings shown).',
+          '   • <b>Monitoring Batches in City</b> — Get alerted the instant ICAI opens a new batch in your city.',
           '',
-          '<b>Bot Commands:</b> /watch · /list · /stop',
+          '<b>Bot Commands:</b>',
+          '• /watch — Find batches &amp; add alerts',
+          '• /list — View Currently Monitoring &amp; City alerts',
+          '• /stop — Pause personal alerts',
         ].join('\n');
 
         const sent = await sendTelegramMessage(tg.botToken, tg.defaultChatId, welcomeHtml, {
           reply_markup: {
             inline_keyboard: [
               [{ text: '🤖 Set Up My Personal Alerts', url: botUrl }],
-              [{ text: '🌐 Open Web App (Phone Push)', url: url.origin }],
+              [{ text: '🌐 Open Batch Monitor Website', url: url.origin }],
             ],
           },
         });

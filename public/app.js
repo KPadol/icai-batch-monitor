@@ -162,7 +162,7 @@ function renderDashboard(data) {
     els.tgDmBtn.classList.toggle('is-active', Boolean(telegram.linkedToProfile));
     els.tgDmLabel.textContent = telegram.linkedToProfile ? 'Telegram Linked ✓' : 'Get Telegram Alerts ↗';
     els.alertBarDesc.textContent = telegram.linkedToProfile
-      ? 'Telegram bot linked — alerts will arrive for your watched cities and batches.'
+      ? 'Telegram bot linked — alerts will arrive for your monitored batches & cities.'
       : 'Receive instant batch launch & seat alerts on Telegram.';
   } else {
     els.tgDmBtn.hidden = true;
@@ -179,19 +179,24 @@ function renderDashboard(data) {
   }
 
   if (!pins.length) {
-    els.pinsList.innerHTML = '<li class="empty-item">No pinned batches yet.</li>';
+    els.pinsList.innerHTML = '<li class="empty-item">No batches currently monitoring.</li>';
   } else {
     els.pinsList.innerHTML = pins.map((p) => {
       const seatClass = p.last_seats === 0 ? 'full' : p.last_seats <= 5 ? 'low' : 'open';
       const seatLabel = p.last_seats === 0 ? 'Full' : `${p.last_seats} left`;
+      const dates = p.from_date && p.to_date
+        ? `${p.from_date} – ${p.to_date}`
+        : (p.from_date || p.to_date || '');
+      const schedule = [dates, p.batch_time].filter(Boolean).join(' · ');
       return `
         <li class="clean-item">
           <div class="clean-item-main">
             <span class="clean-item-title batch-code">${esc(p.batch_no)}</span>
-            <span class="sub-line">
+            <span class="sub-line pin-meta">
               <span class="seat-badge seat-badge--${seatClass}">${esc(seatLabel)}</span>
-              · ${esc(p.pou_name)}
+              <span>· ${esc(p.pou_name)}${p.course_name ? ` (${esc(p.course_name)})` : ''}</span>
             </span>
+            ${schedule ? `<span class="sub-line pin-schedule">${esc(schedule)}</span>` : ''}
           </div>
           <button type="button" class="btn btn-ghost btn-sm" data-unpin="${esc(p.batch_no)}">Remove</button>
         </li>
@@ -200,7 +205,7 @@ function renderDashboard(data) {
   }
 
   if (!watches.length) {
-    els.watchesList.innerHTML = '<li class="empty-item">No cities watched yet.</li>';
+    els.watchesList.innerHTML = '<li class="empty-item">No city monitors added yet.</li>';
   } else {
     els.watchesList.innerHTML = watches.map((w) => `
       <li class="clean-item">
@@ -374,7 +379,7 @@ async function watchCurrentCityCourse() {
       body: JSON.stringify({ profileId: state.profileId, regionId, regionName, pouId, pouName, courseId, courseName, initialBatches }),
     });
     await refreshDashboard();
-    showToast(`Watching ${pouName} for new batches.`);
+    showToast(`Monitoring new batches in ${pouName}.`);
   } catch (err) {
     showToast(err.message, true);
   } finally {

@@ -94,15 +94,16 @@ function buildMainMenu(summary, originUrl, profileId) {
   const text = [
     '📡 <b>ICAI Batch Monitor</b>',
     '',
-    `You are watching <b>${summary.watches.length}</b> city rule(s) and <b>${summary.pins.length}</b> batch(es).`,
+    `📌 <b>Currently Monitoring:</b> ${summary.pins.length} batch(es) <i>(seat change alerts)</i>`,
+    `🏙️ <b>Monitoring Batches in City:</b> ${summary.watches.length} city rule(s) <i>(new batch launch alerts)</i>`,
     '',
-    'Choose an option below to set up or manage your alerts right here:',
+    'Choose an option below to set up or manage your alerts:',
   ].join('\n');
 
   const keyboard = [
-    [{ text: '🔍 Browse City & Watch Batches', callback_data: 'w:reg' }],
-    [{ text: `📋 My List (${summary.watches.length} Cities · ${summary.pins.length} Batches)`, callback_data: 'm:list' }],
-    [{ text: '🌐 Open Web Dashboard (Synced)', url: syncUrl }],
+    [{ text: '🔍 Find Batches & Set Alerts', callback_data: 'w:reg' }],
+    [{ text: `📋 Currently Monitoring (${summary.pins.length}) & Cities (${summary.watches.length})`, callback_data: 'm:list' }],
+    [{ text: '🌐 Open Website Dashboard (Synced)', url: syncUrl }],
   ];
   return { text, reply_markup: { inline_keyboard: keyboard } };
 }
@@ -178,32 +179,34 @@ function buildBatchesView({ regionId, pouId, pouName, courseId, batches, summary
   const keyboard = [
     [
       {
-        text: isWatchingCity ? '✓ Watching City for New Batches' : '👀 Watch This City (New Batches)',
+        text: isWatchingCity
+          ? '✓ Monitoring New Batches in This City'
+          : '🔔 Alert Me for New Batches in This City',
         callback_data: `w:addc:${regionId}:${pouId}:${courseId}`,
       },
     ],
   ];
 
   if (!batches.length) {
-    lines.push('<i>No batches listed right now. Tap "Watch This City" above to get notified the instant one opens!</i>');
+    lines.push('<i>No batches listed right now. Tap "Alert Me for New Batches in This City" above to get notified the instant ICAI opens one!</i>');
   } else {
     const shown = batches.slice(0, 8);
     shown.forEach((b, idx) => {
       const seats = Number(b.availableSeats ?? 0);
-      const dates = b.fromDate ? `${escapeTgHtml(b.fromDate)}${b.toDate ? ` → ${escapeTgHtml(b.toDate)}` : ''}` : '';
-      const meta = [
-        b.batchTime ? escapeTgHtml(b.batchTime) : '',
-        dates,
+      const dates = b.fromDate ? `${escapeTgHtml(b.fromDate)}${b.toDate ? ` – ${escapeTgHtml(b.toDate)}` : ''}` : '';
+      const schedule = [
+        dates ? `🗓 ${dates}` : '',
+        b.batchTime ? `⏰ ${escapeTgHtml(b.batchTime)}` : '',
         b.openFor ? escapeTgHtml(b.openFor) : '',
-      ].filter(Boolean).join(' | ');
+      ].filter(Boolean).join(' · ');
       lines.push(
-        `${idx + 1}. <code>${escapeTgHtml(b.batchNo)}</code> — <b>${seats} seats</b>\n   <i>${meta}</i>`,
+        `${idx + 1}. <code>${escapeTgHtml(b.batchNo)}</code> — <b>${seats} seats</b>${schedule ? `\n   ${schedule}` : ''}`,
       );
 
       const pinned = pinnedSet.has(b.batchNo);
       keyboard.push([
         {
-          text: pinned ? `✓ Monitoring ${b.batchNo} (${seats} seats)` : `📌 Monitor ${b.batchNo} (${seats} seats)`,
+          text: pinned ? `✓ Currently Monitoring ${b.batchNo} (${seats} seats)` : `📌 Monitor Seats: ${b.batchNo} (${seats} left)`,
           callback_data: `w:pin:${regionId}:${pouId}:${courseId}:${idx}`,
         },
       ]);
@@ -218,60 +221,64 @@ function buildBatchesView({ regionId, pouId, pouName, courseId, batches, summary
     { text: '⬅ Courses', callback_data: `w:crs:${regionId}:${pouId}` },
   ]);
   keyboard.push([
-    { text: '📋 My List', callback_data: 'm:list' },
-    { text: '🏠 Menu', callback_data: 'm:home' },
+    { text: '📋 Currently Monitoring', callback_data: 'm:list' },
+    { text: '🏠 Main Menu', callback_data: 'm:home' },
   ]);
 
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: keyboard } };
 }
 
 function buildListView(summary, originUrl, profileId) {
-  const parts = ['📋 <b>Your ICAI Batch Monitor</b>'];
+  const parts = ['📋 <b>Your Active Alerts</b>'];
   const keyboard = [];
 
-  if (summary.watches.length) {
-    parts.push('\n<b>Watched Cities (New Batch Alerts)</b>');
-    for (const w of summary.watches) {
-      parts.push(`• <b>${escapeTgHtml(w.pou_name)}</b> — ${escapeTgHtml(w.course_name)}`);
-      keyboard.push([
-        {
-          text: `🗑️ Remove ${w.pou_name} (${courseShortFor(w.course_id)})`,
-          callback_data: `d:w:${w.region_id}:${w.pou_id}:${w.course_id}`,
-        },
-      ]);
-    }
-  } else {
-    parts.push('\n<b>Watched Cities:</b> <i>None yet</i>');
-  }
-
   if (summary.pins.length) {
-    parts.push('\n<b>Monitored Batches (Seat Alerts)</b>');
+    parts.push('\n📌 <b>Currently Monitoring (Seat Change Alerts)</b>');
     for (const p of summary.pins) {
-      const dates = p.from_date ? `${escapeTgHtml(p.from_date)}${p.to_date ? ` → ${escapeTgHtml(p.to_date)}` : ''}` : '';
-      const meta = [
+      const dates = p.from_date ? `${escapeTgHtml(p.from_date)}${p.to_date ? ` – ${escapeTgHtml(p.to_date)}` : ''}` : '';
+      const loc = [
         p.pou_name ? escapeTgHtml(p.pou_name) : '',
         p.course_name ? escapeTgHtml(p.course_name) : '',
-        p.batch_time ? escapeTgHtml(p.batch_time) : '',
-        dates,
+      ].filter(Boolean).join(' · ');
+      const schedule = [
+        dates ? `🗓 ${dates}` : '',
+        p.batch_time ? `⏰ ${escapeTgHtml(p.batch_time)}` : '',
         p.open_for ? escapeTgHtml(p.open_for) : '',
       ].filter(Boolean).join(' · ');
-      parts.push(`• <code>${escapeTgHtml(p.batch_no)}</code> — <b>${escapeTgHtml(p.last_seats ?? 0)} seats</b>\n  <i>${meta}</i>`);
+      parts.push(
+        `• <code>${escapeTgHtml(p.batch_no)}</code> — <b>${escapeTgHtml(p.last_seats ?? 0)} seats</b>${loc ? `\n  📍 ${loc}` : ''}${schedule ? `\n  ${schedule}` : ''}`,
+      );
       keyboard.push([
         {
-          text: `🗑️ Stop ${p.batch_no}`,
+          text: `🗑️ Stop Monitoring ${p.batch_no}`,
           callback_data: `d:p:${shortHash8(p.batch_no)}`,
         },
       ]);
     }
   } else {
-    parts.push('\n<b>Monitored Batches:</b> <i>None yet</i>');
+    parts.push('\n📌 <b>Currently Monitoring:</b> <i>No specific batches selected yet</i>');
+  }
+
+  if (summary.watches.length) {
+    parts.push('\n🏙️ <b>Monitoring Batches in City (New Launch Alerts)</b>');
+    for (const w of summary.watches) {
+      parts.push(`• <b>${escapeTgHtml(w.pou_name)}</b> — Alerts when new ${escapeTgHtml(w.course_name)} batches open`);
+      keyboard.push([
+        {
+          text: `🗑️ Stop City Alert: ${w.pou_name} (${courseShortFor(w.course_id)})`,
+          callback_data: `d:w:${w.region_id}:${w.pou_id}:${w.course_id}`,
+        },
+      ]);
+    }
+  } else {
+    parts.push('\n🏙️ <b>Monitoring Batches in City:</b> <i>No cities selected yet</i>');
   }
 
   keyboard.push([
-    { text: '🔍 Watch City / Batch', callback_data: 'w:reg' },
-    { text: '🏠 Menu', callback_data: 'm:home' },
+    { text: '🔍 Find Batches / Add City', callback_data: 'w:reg' },
+    { text: '🏠 Main Menu', callback_data: 'm:home' },
   ]);
-  keyboard.push([{ text: '🌐 Open Synced Web App', url: `${originUrl}/?p=${encodeURIComponent(profileId)}` }]);
+  keyboard.push([{ text: '🌐 Open Synced Website', url: `${originUrl}/?p=${encodeURIComponent(profileId)}` }]);
 
   return { text: parts.join('\n'), reply_markup: { inline_keyboard: keyboard } };
 }

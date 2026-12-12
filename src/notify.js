@@ -282,10 +282,10 @@ export async function setTelegramCommands(botToken) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       commands: [
-        { command: 'start', description: 'Open ICAI Batch Monitor menu' },
-        { command: 'watch', description: 'Browse Region / City / Course & monitor batches' },
-        { command: 'list', description: 'View or remove your watched cities & batches' },
-        { command: 'stop', description: 'Unsubscribe from personal bot alerts' },
+        { command: 'start', description: 'Open main menu & active alert summary' },
+        { command: 'watch', description: 'Find batches or monitor new launches in a city' },
+        { command: 'list', description: 'View or remove Currently Monitoring & City alerts' },
+        { command: 'stop', description: 'Pause all personal Telegram alerts' },
       ],
     }),
   }).catch(() => {});

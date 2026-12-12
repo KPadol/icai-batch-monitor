@@ -327,7 +327,29 @@ export class MonitorStore extends DurableObject {
       .toArray();
     const pins = this.sql
       .exec('SELECT * FROM profile_pins WHERE profile_id = ? ORDER BY created_at DESC', profileId)
-      .toArray();
+      .toArray()
+      .map((p) => {
+        if (p.from_date && p.to_date && p.batch_time && p.course_name && p.pou_name) {
+          return p;
+        }
+        const snap = this.sql
+          .exec(
+            'SELECT pou_name, course_name, from_date, to_date, batch_time, open_for FROM batch_snapshots WHERE batch_no = ?',
+            p.batch_no,
+          )
+          .toArray()[0];
+        return snap
+          ? {
+              ...p,
+              pou_name: p.pou_name || snap.pou_name || '',
+              course_name: p.course_name || snap.course_name || '',
+              from_date: p.from_date || snap.from_date || '',
+              to_date: p.to_date || snap.to_date || '',
+              batch_time: p.batch_time || snap.batch_time || '',
+              open_for: p.open_for || snap.open_for || 'General',
+            }
+          : p;
+      });
     return { watches, pins };
   }
 
@@ -476,6 +498,12 @@ export class MonitorStore extends DurableObject {
        (id, profile_id, batch_no, region_id, region_name, pou_id, pou_name, course_id, course_name, from_date, to_date, batch_time, open_for, last_seats, alert_on_any_change, alert_on_reopen, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
+         pou_name = COALESCE(NULLIF(excluded.pou_name, ''), profile_pins.pou_name),
+         course_name = COALESCE(NULLIF(excluded.course_name, ''), profile_pins.course_name),
+         from_date = COALESCE(NULLIF(excluded.from_date, ''), profile_pins.from_date),
+         to_date = COALESCE(NULLIF(excluded.to_date, ''), profile_pins.to_date),
+         batch_time = COALESCE(NULLIF(excluded.batch_time, ''), profile_pins.batch_time),
+         open_for = COALESCE(NULLIF(excluded.open_for, ''), profile_pins.open_for),
          last_seats = excluded.last_seats,
          alert_on_any_change = excluded.alert_on_any_change,
          alert_on_reopen = excluded.alert_on_reopen,
