@@ -219,6 +219,7 @@ async function dispatchPollEvents(store, env, events) {
   const tg = await store.getTelegramRuntime(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
   const ntfySubs = await store.getActiveNtfySubscribers();
   const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
+  const ntfyToken = env.NTFY_TOKEN || '';
   const publicNtfyTopic = normalizeNtfyTopic(env.NTFY_TOPIC || '');
   const publicOrigin = resolvePublicOrigin(env);
 
@@ -262,6 +263,7 @@ async function dispatchPollEvents(store, env, events) {
         event: ev,
         manageUrl: target.manageUrl,
         actionUrls: target.actionUrls,
+        token: ntfyToken,
         baseUrl: ntfyBaseUrl,
       });
       if (res.ok) pushSent++;
@@ -684,8 +686,12 @@ export default {
         }
         const saved = await store.saveProfileNtfy(profileId, cleanTopic, true);
         const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
+        const ntfyToken = env.NTFY_TOKEN || '';
         const publicOrigin = resolvePublicOrigin(env, url.origin);
         let firstPushOk = false;
+        let firstPushStatus = 0;
+        let firstPushError = null;
+        let firstPushPayload = null;
         if (body.silent !== true) {
           const summary = await store.getProfileSummary(profileId);
           const manageUrl = `${publicOrigin}/?p=${encodeURIComponent(profileId)}`;
@@ -696,14 +702,25 @@ export default {
             actionToken: saved.action_token,
           });
           const welcome = buildNtfyWelcomeNotice(summary, manageUrl, actionUrls);
+          firstPushPayload = { topic: cleanTopic, ...welcome };
           const pushRes = await sendNtfyNotice({
             topic: cleanTopic,
+            token: ntfyToken,
             baseUrl: ntfyBaseUrl,
             ...welcome,
           });
           firstPushOk = Boolean(pushRes.ok);
+          firstPushStatus = pushRes.status || 0;
+          firstPushError = pushRes.error || null;
         }
-        return json({ ntfy: { topic: saved.topic, active: Boolean(saved.active) }, firstPushOk });
+        return json({
+          ntfy: { topic: saved.topic, active: Boolean(saved.active) },
+          firstPushOk,
+          firstPushStatus,
+          firstPushError,
+          firstPushPayload: firstPushOk ? null : firstPushPayload,
+          ntfyBaseUrl,
+        });
       }
 
       if (path === '/api/ntfy/action') {
@@ -723,6 +740,7 @@ export default {
         }
 
         const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
+        const ntfyToken = env.NTFY_TOKEN || '';
         const publicOrigin = resolvePublicOrigin(env, url.origin);
         const manageUrl = `${publicOrigin}/?p=${encodeURIComponent(profileId)}`;
         const actionUrls = buildNtfyActionUrls({
@@ -772,10 +790,11 @@ export default {
         const listNotice = buildNtfyListNotice({ summary, manageUrl, actionUrls, title });
         const pushed = await sendNtfyNotice({
           topic: cleanTopic,
+          token: ntfyToken,
           baseUrl: ntfyBaseUrl,
           ...listNotice,
         });
-        return jsonCors({ ok: pushed.ok, cmd });
+        return jsonCors({ ok: pushed.ok, status: pushed.status, error: pushed.error, cmd });
       }
 
       if (path === '/api/ntfy/subscribe' && request.method === 'DELETE') {

@@ -448,7 +448,7 @@ export function buildNtfyListNotice({ summary, manageUrl = '', actionUrls = null
   };
 }
 
-export async function sendNtfyNotice({ topic, title, message, priority = 3, tags = ['bell'], click = ICAI_URL, actions, baseUrl = 'https://ntfy.sh' }) {
+export async function sendNtfyNotice({ topic, title, message, priority = 3, tags = ['bell'], click = ICAI_URL, actions, token = '', baseUrl = 'https://ntfy.sh' }) {
   const cleanTopic = normalizeNtfyTopic(topic);
   if (!cleanTopic) return { ok: false, error: 'Invalid ntfy topic' };
   const url = baseUrl.replace(/\/+$/, '');
@@ -462,9 +462,11 @@ export async function sendNtfyNotice({ topic, title, message, priority = 3, tags
       click,
     };
     if (Array.isArray(actions) && actions.length) payload.actions = actions;
+    const headers = { 'Content-Type': 'application/json; charset=utf-8' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      headers,
       body: JSON.stringify(payload),
     });
     return {
@@ -477,7 +479,7 @@ export async function sendNtfyNotice({ topic, title, message, priority = 3, tags
   }
 }
 
-export async function sendNtfyAlert({ topic, event, manageUrl = '', actionUrls = null, baseUrl = 'https://ntfy.sh' }) {
+export async function sendNtfyAlert({ topic, event, manageUrl = '', actionUrls = null, token = '', baseUrl = 'https://ntfy.sh' }) {
   const payload = buildNtfyMessage(event, manageUrl, actionUrls);
-  return sendNtfyNotice({ topic, baseUrl, ...payload });
+  return sendNtfyNotice({ topic, token, baseUrl, ...payload });
 }

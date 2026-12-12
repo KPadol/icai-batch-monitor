@@ -634,12 +634,25 @@ async function init() {
         method: 'POST',
         body: JSON.stringify({ profileId: state.profileId, topic, explicit: true }),
       });
+      let pushed = Boolean(res.firstPushOk);
+      if (!pushed && res.firstPushPayload) {
+        try {
+          const direct = await fetch((res.ntfyBaseUrl || 'https://ntfy.sh').replace(/\/+$/, ''), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify(res.firstPushPayload),
+          });
+          pushed = direct.ok;
+        } catch {
+          // Ignore browser fallback errors
+        }
+      }
       await refreshDashboard();
       els.ntfyModal.hidden = true;
       showToast(
-        res.firstPushOk
+        pushed
           ? `ntfy active — first notification sent to "${topic}"!`
-          : `ntfy alerts active for "${topic}".`,
+          : `ntfy saved for "${topic}" (ntfy.sh rate-limited Cloudflare IP; use Telegram for guaranteed 2m alerts).`,
       );
     } catch (err) {
       showToast(err.message, true);
