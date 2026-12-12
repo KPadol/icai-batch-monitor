@@ -17,7 +17,9 @@ import {
   setTelegramWebhook,
   setTelegramCommands,
   normalizeNtfyTopic,
+  buildNtfyActionUrls,
   buildNtfyWelcomeNotice,
+  buildNtfyListNotice,
   sendNtfyAlert,
   sendNtfyNotice,
 } from './notify.js';
@@ -170,6 +172,135 @@ async function notifyProfileTelegram(store, env, profileId, htmlText) {
   );
 }
 
+function jsonCors(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    },
+  });
+}
+
+function buildPollGroupsFromItems(watches = [], pins = []) {
+  const grouped = new Map();
+  for (const w of watches) {
+    const key = `${w.region_id}:${w.pou_id}`;
+    if (!grouped.has(key)) grouped.set(key, { regionId: w.region_id, pouId: w.pou_id, courseSet: new Set() });
+    if (w.course_id === 'ALL') {
+      COURSES.forEach((c) => grouped.get(key).courseSet.add(c.id));
+    } else {
+      grouped.get(key).courseSet.add(w.course_id);
+    }
+  }
+  for (const p of pins) {
+    const key = `${p.region_id}:${p.pou_id}`;
+    if (!grouped.has(key)) grouped.set(key, { regionId: p.region_id, pouId: p.pou_id, courseSet: new Set() });
+    grouped.get(key).courseSet.add(p.course_id);
+  }
+  return Array.from(grouped.values()).map((g) => ({
+    regionId: g.regionId,
+    pouId: g.pouId,
+    courseIds: Array.from(g.courseSet),
+  }));
+}
+
+async function dispatchPollEvents(store, env, events) {
+  if (!events.length) return;
+  const vapidKeys = await store.getVapidKeys(
+    env.VAPID_PUBLIC_KEY,
+    env.VAPID_PRIVATE_KEY,
+    env.VAPID_SUBJECT || 'mailto:alerts@icai-batch-monitor.local',
+  );
+  const pushSubs = await store.getPushSubscriptions();
+  const tg = await store.getTelegramRuntime(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
+  const ntfySubs = await store.getActiveNtfySubscribers();
+  const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
+  const publicNtfyTopic = normalizeNtfyTopic(env.NTFY_TOPIC || '');
+  const publicOrigin = resolvePublicOrigin(env);
+
+  for (const ev of events) {
+    const { pushPayload, telegramHtml } = formatAlertContent(ev);
+    let pushSent = 0;
+    let tgSent = 0;
+
+    await Promise.all(
+      pushSubs
+        .filter((sub) => matchesSubscriberScope(sub.scope, ev, sub.profile_id))
+        .map(async (sub) => {
+          const res = await sendWebPushAlert(sub, pushPayload, vapidKeys);
+          if (res.ok) pushSent++;
+          if (res.expired) await store.removePushSubscription(sub.endpoint);
+        }),
+    );
+
+    const matchedSet = new Set(ev.matchedProfileIds || []);
+    const sentNtfyTopics = new Set();
+    const ntfyTargets = ntfySubs
+      .filter((sub) => sub.topic && matchedSet.has(sub.profile_id))
+      .map((sub) => ({
+        topic: sub.topic,
+        manageUrl: `${publicOrigin}/?p=${encodeURIComponent(sub.profile_id)}`,
+        actionUrls: buildNtfyActionUrls({
+          publicOrigin,
+          profileId: sub.profile_id,
+          topic: sub.topic,
+          actionToken: sub.action_token,
+        }),
+      }));
+    if (publicNtfyTopic && (tg.channelMode !== 'admin' || matchedSet.has('admin'))) {
+      ntfyTargets.push({ topic: publicNtfyTopic, manageUrl: publicOrigin, actionUrls: null });
+    }
+    for (const target of ntfyTargets) {
+      if (sentNtfyTopics.has(target.topic)) continue;
+      sentNtfyTopics.add(target.topic);
+      const res = await sendNtfyAlert({
+        topic: target.topic,
+        event: ev,
+        manageUrl: target.manageUrl,
+        actionUrls: target.actionUrls,
+        baseUrl: ntfyBaseUrl,
+      });
+      if (res.ok) pushSent++;
+    }
+
+    if (tg.botToken) {
+      const sentChats = new Set();
+      const targets = [];
+
+      if (tg.defaultChatId) {
+        const channelScope = tg.channelMode === 'admin'
+          ? { mode: 'profile' }
+          : { mode: 'all' };
+        targets.push({ chatId: tg.defaultChatId, profile_id: 'admin', scope: channelScope, isChannel: true });
+      }
+
+      for (const s of tg.subscribers) {
+        targets.push({ chatId: s.chat_id, profile_id: s.profile_id, scope: s.scope });
+      }
+
+      for (const t of targets) {
+        if (sentChats.has(t.chatId)) continue;
+        if (!matchesSubscriberScope(t.scope, ev, t.profile_id)) continue;
+        if (!t.isChannel && tg.defaultChatId) {
+          const mem = await checkChannelMembership(tg.botToken, tg.defaultChatId, t.chatId);
+          if (!mem.joined && (mem.status === 'left' || mem.status === 'kicked')) {
+            continue;
+          }
+        }
+        sentChats.add(t.chatId);
+        const res = await sendTelegramMessage(tg.botToken, t.chatId, telegramHtml);
+        if (res.ok) tgSent++;
+      }
+    }
+
+    await store.markAlertDelivery(ev.id, pushSent, tgSent);
+  }
+}
+
 export async function runPollCycle(env) {
   const store = getStore(env);
   const plan = await store.getPollPlan();
@@ -207,94 +338,7 @@ export async function runPollCycle(env) {
   }
 
   const events = await store.applyPollResults(batchesByTarget);
-
-  if (events.length > 0) {
-    const vapidKeys = await store.getVapidKeys(
-      env.VAPID_PUBLIC_KEY,
-      env.VAPID_PRIVATE_KEY,
-      env.VAPID_SUBJECT || 'mailto:alerts@icai-batch-monitor.local',
-    );
-    const pushSubs = await store.getPushSubscriptions();
-    const tg = await store.getTelegramRuntime(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
-    const ntfySubs = await store.getActiveNtfySubscribers();
-    const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
-    const publicNtfyTopic = normalizeNtfyTopic(env.NTFY_TOPIC || '');
-
-    for (const ev of events) {
-      const { pushPayload, telegramHtml } = formatAlertContent(ev);
-      let pushSent = 0;
-      let tgSent = 0;
-
-      // Fan out Web Push alerts strictly to matching profiles (or scope.mode === 'all')
-      await Promise.all(
-        pushSubs
-          .filter((sub) => matchesSubscriberScope(sub.scope, ev, sub.profile_id))
-          .map(async (sub) => {
-            const res = await sendWebPushAlert(sub, pushPayload, vapidKeys);
-            if (res.ok) pushSent++;
-            if (res.expired) await store.removePushSubscription(sub.endpoint);
-          }),
-      );
-
-      // Fan out ntfy.sh push alerts strictly for matching profiles (only on real changes)
-      const publicOrigin = resolvePublicOrigin(env);
-      const matchedSet = new Set(ev.matchedProfileIds || []);
-      const sentNtfyTopics = new Set();
-      const ntfyTargets = ntfySubs
-        .filter((sub) => sub.topic && matchedSet.has(sub.profile_id))
-        .map((sub) => ({
-          topic: sub.topic,
-          manageUrl: `${publicOrigin}/?p=${encodeURIComponent(sub.profile_id)}`,
-        }));
-      if (publicNtfyTopic && (tg.channelMode !== 'admin' || matchedSet.has('admin'))) {
-        ntfyTargets.push({ topic: publicNtfyTopic, manageUrl: publicOrigin });
-      }
-      for (const target of ntfyTargets) {
-        if (sentNtfyTopics.has(target.topic)) continue;
-        sentNtfyTopics.add(target.topic);
-        const res = await sendNtfyAlert({
-          topic: target.topic,
-          event: ev,
-          manageUrl: target.manageUrl,
-          baseUrl: ntfyBaseUrl,
-        });
-        if (res.ok) pushSent++;
-      }
-
-      // Fan out Telegram alerts: personal DMs per profile + optional curated/all channel
-      if (tg.botToken) {
-        const sentChats = new Set();
-        const targets = [];
-
-        if (tg.defaultChatId) {
-          const channelScope = tg.channelMode === 'admin'
-            ? { mode: 'profile' }
-            : { mode: 'all' };
-          targets.push({ chatId: tg.defaultChatId, profile_id: 'admin', scope: channelScope, isChannel: true });
-        }
-
-        for (const s of tg.subscribers) {
-          targets.push({ chatId: s.chat_id, profile_id: s.profile_id, scope: s.scope });
-        }
-
-        for (const t of targets) {
-          if (sentChats.has(t.chatId)) continue;
-          if (!matchesSubscriberScope(t.scope, ev, t.profile_id)) continue;
-          if (!t.isChannel && tg.defaultChatId) {
-            const mem = await checkChannelMembership(tg.botToken, tg.defaultChatId, t.chatId);
-            if (!mem.joined && (mem.status === 'left' || mem.status === 'kicked')) {
-              continue;
-            }
-          }
-          sentChats.add(t.chatId);
-          const res = await sendTelegramMessage(tg.botToken, t.chatId, telegramHtml);
-          if (res.ok) tgSent++;
-        }
-      }
-
-      await store.markAlertDelivery(ev.id, pushSent, tgSent);
-    }
-  }
+  await dispatchPollEvents(store, env, events);
 
   const summary = errors.length
     ? `Checked ${plan.length} center(s), ${batchesSeen} batches; ${errors.length} error(s): ${errors[0]}`
@@ -640,11 +684,18 @@ export default {
         }
         const saved = await store.saveProfileNtfy(profileId, cleanTopic, true);
         const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
+        const publicOrigin = resolvePublicOrigin(env, url.origin);
         let firstPushOk = false;
         if (body.silent !== true) {
           const summary = await store.getProfileSummary(profileId);
-          const manageUrl = `${resolvePublicOrigin(env, url.origin)}/?p=${encodeURIComponent(profileId)}`;
-          const welcome = buildNtfyWelcomeNotice(summary, manageUrl);
+          const manageUrl = `${publicOrigin}/?p=${encodeURIComponent(profileId)}`;
+          const actionUrls = buildNtfyActionUrls({
+            publicOrigin,
+            profileId,
+            topic: cleanTopic,
+            actionToken: saved.action_token,
+          });
+          const welcome = buildNtfyWelcomeNotice(summary, manageUrl, actionUrls);
           const pushRes = await sendNtfyNotice({
             topic: cleanTopic,
             baseUrl: ntfyBaseUrl,
@@ -653,6 +704,78 @@ export default {
           firstPushOk = Boolean(pushRes.ok);
         }
         return json({ ntfy: { topic: saved.topic, active: Boolean(saved.active) }, firstPushOk });
+      }
+
+      if (path === '/api/ntfy/action') {
+        if (request.method === 'OPTIONS') {
+          return jsonCors({ ok: true });
+        }
+        if (request.method !== 'POST' && request.method !== 'GET') {
+          return jsonCors({ error: 'Method not allowed' }, 405);
+        }
+        const profileId = sanitizeProfileId(url.searchParams.get('p') || '');
+        const cleanTopic = normalizeNtfyTopic(url.searchParams.get('t') || '');
+        const token = String(url.searchParams.get('k') || '').trim();
+        const cmd = String(url.searchParams.get('cmd') || 'list').trim().toLowerCase();
+
+        if (!cleanTopic || !(await store.verifyNtfyActionToken(profileId, cleanTopic, token))) {
+          return jsonCors({ error: 'Unauthorized ntfy action' }, 403);
+        }
+
+        const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
+        const publicOrigin = resolvePublicOrigin(env, url.origin);
+        const manageUrl = `${publicOrigin}/?p=${encodeURIComponent(profileId)}`;
+        const actionUrls = buildNtfyActionUrls({
+          publicOrigin,
+          profileId,
+          topic: cleanTopic,
+          actionToken: token,
+        });
+
+        let summary = await store.getProfileSummary(profileId);
+        let title = 'ICAI Batch Monitor — Your List';
+
+        if (cmd === 'refresh') {
+          const groups = buildPollGroupsFromItems(summary.watches, summary.pins);
+          if (groups.length) {
+            const batchesByTarget = [];
+            for (const g of groups) {
+              try {
+                const { batchesByCourse } = await fetchBatchesForList(
+                  g.regionId,
+                  g.pouId,
+                  g.courseIds,
+                  env.ICAI_URL || ICAI_URL,
+                );
+                for (const cid of g.courseIds) {
+                  batchesByTarget.push({
+                    regionId: g.regionId,
+                    pouId: g.pouId,
+                    courseId: cid,
+                    courseName: courseNameFor(cid),
+                    batches: batchesByCourse[cid] || [],
+                  });
+                }
+              } catch {
+                // Keep partial results if ICAI is slow on one center
+              }
+            }
+            if (batchesByTarget.length) {
+              const events = await store.applyPollResults(batchesByTarget);
+              await dispatchPollEvents(store, env, events);
+              summary = await store.getProfileSummary(profileId);
+            }
+          }
+          title = `Live Check — ${new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST`;
+        }
+
+        const listNotice = buildNtfyListNotice({ summary, manageUrl, actionUrls, title });
+        const pushed = await sendNtfyNotice({
+          topic: cleanTopic,
+          baseUrl: ntfyBaseUrl,
+          ...listNotice,
+        });
+        return jsonCors({ ok: pushed.ok, cmd });
       }
 
       if (path === '/api/ntfy/subscribe' && request.method === 'DELETE') {

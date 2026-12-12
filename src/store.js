@@ -101,6 +101,7 @@ export class MonitorStore extends DurableObject {
         id TEXT PRIMARY KEY,
         profile_id TEXT UNIQUE NOT NULL,
         topic TEXT NOT NULL,
+        action_token TEXT NOT NULL DEFAULT '',
         active INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -143,6 +144,9 @@ export class MonitorStore extends DurableObject {
     }
     if (!this.hasColumn('alert_events', 'matched_profiles_json')) {
       this.sql.exec("ALTER TABLE alert_events ADD COLUMN matched_profiles_json TEXT NOT NULL DEFAULT '[]'");
+    }
+    if (!this.hasColumn('ntfy_subscribers', 'action_token')) {
+      this.sql.exec("ALTER TABLE ntfy_subscribers ADD COLUMN action_token TEXT NOT NULL DEFAULT ''");
     }
 
     // Migrate legacy batch_pins -> profile_pins once if legacy table exists
@@ -631,21 +635,29 @@ export class MonitorStore extends DurableObject {
     const pid = profileId || 'admin';
     const nowIso = new Date().toISOString();
     const id = `ntfy::${pid}`;
+    const existing = this.sql
+      .exec('SELECT action_token FROM ntfy_subscribers WHERE profile_id = ? LIMIT 1', pid)
+      .toArray()[0];
+    const token = existing?.action_token || crypto.randomUUID().replace(/-/g, '').slice(0, 16);
     this.sql.exec(
-      `INSERT INTO ntfy_subscribers (id, profile_id, topic, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO ntfy_subscribers (id, profile_id, topic, action_token, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(profile_id) DO UPDATE SET
          topic = CASE WHEN excluded.topic != '' THEN excluded.topic ELSE ntfy_subscribers.topic END,
+         action_token = CASE WHEN ntfy_subscribers.action_token != '' THEN ntfy_subscribers.action_token ELSE excluded.action_token END,
          active = excluded.active,
          updated_at = excluded.updated_at`,
       id,
       pid,
       topic || '',
+      token,
       active ? 1 : 0,
       nowIso,
       nowIso,
     );
-    return this.sql.exec('SELECT profile_id, topic, active FROM ntfy_subscribers WHERE profile_id = ?', pid).one();
+    return this.sql
+      .exec('SELECT profile_id, topic, action_token, active FROM ntfy_subscribers WHERE profile_id = ?', pid)
+      .one();
   }
 
   disableProfileNtfy(profileId) {
@@ -656,7 +668,27 @@ export class MonitorStore extends DurableObject {
   }
 
   getActiveNtfySubscribers() {
-    return this.sql.exec('SELECT profile_id, topic FROM ntfy_subscribers WHERE active = 1').toArray();
+    const rows = this.sql
+      .exec('SELECT profile_id, topic, action_token FROM ntfy_subscribers WHERE active = 1')
+      .toArray();
+    return rows.map((row) => {
+      if (row.action_token) return row;
+      const token = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+      this.sql.exec('UPDATE ntfy_subscribers SET action_token = ? WHERE profile_id = ?', token, row.profile_id);
+      return { ...row, action_token: token };
+    });
+  }
+
+  verifyNtfyActionToken(profileId, topic, token) {
+    const row = this.sql
+      .exec(
+        'SELECT profile_id, topic, action_token, active FROM ntfy_subscribers WHERE profile_id = ? AND topic = ? AND active = 1 LIMIT 1',
+        profileId,
+        topic,
+      )
+      .toArray()[0];
+    if (!row || !row.action_token || row.action_token !== token) return false;
+    return true;
   }
 
   registerTelegramSubscriber({ chatId, profileId = '', label = '', scope = { mode: 'profile' } }) {

@@ -319,7 +319,34 @@ export function normalizeNtfyTopic(raw = '') {
   return clean;
 }
 
-export function buildNtfyMessage(event, manageUrl = '') {
+export function buildNtfyActionUrls({ publicOrigin, profileId, topic, actionToken }) {
+  if (!publicOrigin || !profileId || !topic || !actionToken) return null;
+  const base = `${publicOrigin.replace(/\/+$/, '')}/api/ntfy/action`;
+  const qs = `p=${encodeURIComponent(profileId)}&t=${encodeURIComponent(topic)}&k=${encodeURIComponent(actionToken)}`;
+  return {
+    listUrl: `${base}?cmd=list&${qs}`,
+    refreshUrl: `${base}?cmd=refresh&${qs}`,
+  };
+}
+
+function buildNtfyActions({ manageUrl = '', actionUrls = null, preferManage = false }) {
+  const actions = [];
+  if (actionUrls?.listUrl) {
+    actions.push({ action: 'http', label: 'My List', url: actionUrls.listUrl, method: 'POST', clear: false });
+  }
+  if (actionUrls?.refreshUrl) {
+    actions.push({ action: 'http', label: 'Live Check', url: actionUrls.refreshUrl, method: 'POST', clear: false });
+  }
+  if (manageUrl && (preferManage || actions.length < 3)) {
+    actions.push({ action: 'view', label: 'Manage Web', url: manageUrl, clear: true });
+  }
+  if (actions.length < 3) {
+    actions.push({ action: 'view', label: 'Open ICAI Portal', url: ICAI_URL, clear: true });
+  }
+  return actions.slice(0, 3);
+}
+
+export function buildNtfyMessage(event, manageUrl = '', actionUrls = null) {
   const { title } = formatAlertContent(event);
   const seats = Number(event.newSeats ?? 0);
   const prev = event.prevSeats !== null && event.prevSeats !== undefined ? Number(event.prevSeats) : null;
@@ -350,47 +377,54 @@ export function buildNtfyMessage(event, manageUrl = '') {
     tags = ['lock'];
   }
 
-  const actions = [{ action: 'view', label: 'Open ICAI Portal', url: ICAI_URL, clear: true }];
-  if (manageUrl) {
-    actions.push({ action: 'view', label: 'Manage Alerts', url: manageUrl, clear: true });
-  }
-
   return {
     title,
     message: lines.join('\n'),
     priority,
     tags,
-    click: manageUrl || ICAI_URL,
-    actions,
+    click: ICAI_URL,
+    actions: buildNtfyActions({ manageUrl, actionUrls, preferManage: true }),
   };
 }
 
-export function buildNtfyWelcomeNotice(summary, manageUrl = '') {
+function formatSummaryLinesForNtfy(summary) {
   const pins = Array.isArray(summary?.pins) ? summary.pins : [];
   const watches = Array.isArray(summary?.watches) ? summary.watches : [];
-
-  const lines = [
-    `Currently Monitoring: ${pins.length} batch(es)`,
-    `Monitoring Batches in City: ${watches.length} city alert(s)`,
-  ];
+  const lines = [];
 
   if (pins.length) {
-    lines.push('');
-    pins.slice(0, 3).forEach((p) => {
+    lines.push(`Currently Monitoring (${pins.length}):`);
+    pins.slice(0, 5).forEach((p) => {
       const dates = p.from_date ? `${p.from_date}${p.to_date ? ` - ${p.to_date}` : ''}` : '';
       const sched = [dates, p.batch_time].filter(Boolean).join(' · ');
-      lines.push(`• ${p.batch_no} (${p.last_seats ?? 0} seats)${sched ? ` | ${sched}` : ''}`);
+      lines.push(`• ${p.batch_no} — ${p.last_seats ?? 0} seats (${p.pou_name || ''})`);
+      if (sched) lines.push(`  ${sched}`);
     });
-    if (pins.length > 3) lines.push(`• +${pins.length - 3} more batch(es)`);
+    if (pins.length > 5) lines.push(`• +${pins.length - 5} more batch(es)`);
+  } else {
+    lines.push('Currently Monitoring: None yet');
   }
 
-  lines.push('', 'Future pings will arrive ONLY when a new batch opens or seats change.');
-
-  const actions = [];
-  if (manageUrl) {
-    actions.push({ action: 'view', label: 'Manage Alerts', url: manageUrl, clear: true });
+  lines.push('');
+  if (watches.length) {
+    lines.push(`Monitoring Batches in City (${watches.length}):`);
+    watches.slice(0, 5).forEach((w) => {
+      lines.push(`• ${w.pou_name} (${w.course_name})`);
+    });
+    if (watches.length > 5) lines.push(`• +${watches.length - 5} more city monitor(s)`);
+  } else {
+    lines.push('Monitoring Batches in City: None yet');
   }
-  actions.push({ action: 'view', label: 'Open ICAI Portal', url: ICAI_URL, clear: true });
+
+  return lines;
+}
+
+export function buildNtfyWelcomeNotice(summary, manageUrl = '', actionUrls = null) {
+  const lines = [
+    ...formatSummaryLinesForNtfy(summary),
+    '',
+    'Alerts ping automatically only on new batches or seat changes. Tap buttons below anytime!',
+  ];
 
   return {
     title: 'ICAI Batch Monitor — ntfy Active!',
@@ -398,7 +432,19 @@ export function buildNtfyWelcomeNotice(summary, manageUrl = '') {
     priority: 4,
     tags: ['white_check_mark'],
     click: manageUrl || ICAI_URL,
-    actions,
+    actions: buildNtfyActions({ manageUrl, actionUrls, preferManage: true }),
+  };
+}
+
+export function buildNtfyListNotice({ summary, manageUrl = '', actionUrls = null, title = 'Your Active Monitors' }) {
+  const lines = formatSummaryLinesForNtfy(summary);
+  return {
+    title,
+    message: lines.join('\n'),
+    priority: 3,
+    tags: ['clipboard'],
+    click: manageUrl || ICAI_URL,
+    actions: buildNtfyActions({ manageUrl, actionUrls, preferManage: true }),
   };
 }
 
@@ -431,7 +477,7 @@ export async function sendNtfyNotice({ topic, title, message, priority = 3, tags
   }
 }
 
-export async function sendNtfyAlert({ topic, event, manageUrl = '', baseUrl = 'https://ntfy.sh' }) {
-  const payload = buildNtfyMessage(event, manageUrl);
+export async function sendNtfyAlert({ topic, event, manageUrl = '', actionUrls = null, baseUrl = 'https://ntfy.sh' }) {
+  const payload = buildNtfyMessage(event, manageUrl, actionUrls);
   return sendNtfyNotice({ topic, baseUrl, ...payload });
 }
