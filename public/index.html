@@ -26,25 +26,24 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Minimal Top Header -->
+    <!-- Minimal Header -->
     <header class="topbar">
       <div class="brand">
         <img src="/icon.svg" alt="" class="brand-mark" width="32" height="32" />
-        <div class="brand-text">
+        <div>
           <div class="brand-row">
             <h1>ICAI Batch Monitor</h1>
             <span class="live-pill" id="live-pill">
               <span class="live-dot" aria-hidden="true"></span>
-              <span id="live-pill-text">Live</span>
+              <span>Live</span>
             </span>
           </div>
-          <p class="brand-sub" id="last-checked-line">Auto-checking ICITSS &amp; AICITSS batches</p>
+          <p class="brand-sub" id="last-checked-line">ICITSS · AICITSS</p>
         </div>
       </div>
 
       <div class="topbar-actions">
         <button type="button" id="profile-btn" class="btn btn-ghost">Profile / Sync</button>
-        <button type="button" id="install-pwa-btn" class="btn btn-ghost" hidden>Install App</button>
         <a
           href="https://www.icaionlineregistration.org/launchbatchdetail.aspx"
           target="_blank"
@@ -56,64 +55,33 @@
       </div>
     </header>
 
-    <!-- Crisp Student Alert Strip -->
-    <section class="alert-bar" aria-label="Notification controls">
+    <!-- Slim Telegram Alert Bar -->
+    <section class="alert-bar" aria-label="Telegram alerts">
       <div class="alert-bar-copy">
-        <h2>Instant Batch &amp; Seat Alerts</h2>
-        <p id="alert-bar-desc">Get notified the moment a new batch opens or a seat becomes available.</p>
-        <p class="ios-hint" id="ios-hint" hidden>
-          On iPhone/iPad: tap <strong>Share → Add to Home Screen</strong> first, then turn on alerts inside the app.
-        </p>
+        <p id="alert-bar-desc">Receive instant batch launch &amp; seat alerts on Telegram.</p>
       </div>
 
       <div class="alert-bar-controls">
-        <label class="min-switch" title="Turn phone notifications on or off">
-          <input type="checkbox" id="push-toggle" class="sr-only" aria-label="Turn on phone alerts" />
-          <span class="min-switch-track" aria-hidden="true"></span>
-        </label>
-
-        <button type="button" id="push-enable-btn" class="corner-cta">
-          Turn On Phone Alerts
-        </button>
-
-        <button type="button" id="push-test-btn" class="btn btn-ghost" hidden>
-          Test Alert
-        </button>
-
         <a
           id="tg-dm-btn"
           href="#"
           target="_blank"
           rel="noopener noreferrer"
-          class="btn btn-tg sheen-btn"
+          class="corner-cta"
           hidden
         >
-          <span id="tg-dm-label">Get My Telegram Alerts <span class="sheen-shift" aria-hidden="true">↗</span></span>
-        </a>
-
-        <a
-          id="tg-channel-btn"
-          href="#"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="btn btn-ghost sheen-btn"
-          hidden
-        >
-          <span>Channel <span class="sheen-shift" aria-hidden="true">↗</span></span>
+          <span id="tg-dm-label">Get Telegram Alerts ↗</span>
         </a>
       </div>
     </section>
 
-    <!-- Main 2-Column Sharp Workspace -->
+    <!-- Main 2-Column Workspace -->
     <main class="workspace">
-      <!-- Left: Batch Finder & City Watch -->
+      <!-- Left: Find & Watch -->
       <section class="panel" aria-label="Find and watch batches">
         <div class="panel-head">
-          <div>
-            <h2>Find &amp; Watch Batches</h2>
-            <p class="muted">Pick your city and course to track new batches or pin specific batches for seat alerts.</p>
-          </div>
-          <button type="button" id="refresh-batches-btn" class="btn btn-ghost btn-sm" disabled title="Refresh latest seats">
+          <h2>Find &amp; Watch</h2>
+          <button type="button" id="refresh-batches-btn" class="btn btn-ghost btn-sm" disabled>
             Refresh
           </button>
         </div>
@@ -122,14 +90,14 @@
           <label class="field">
             <span>Region</span>
             <select id="region-select" required>
-              <option value="">Select region…</option>
+              <option value="">Select…</option>
             </select>
           </label>
 
           <label class="field">
             <span>City</span>
             <select id="pou-select" required disabled>
-              <option value="">Select region first…</option>
+              <option value="">Region first</option>
             </select>
           </label>
 
@@ -142,16 +110,16 @@
 
           <div class="filter-cta">
             <button type="button" id="watch-city-btn" class="btn-minimal" disabled>
-              + Watch This City
+              + Watch City
             </button>
           </div>
         </form>
 
-        <div class="status-line">
-          <span id="explorer-meta">Choose a Region and City to view batches.</span>
+        <div class="status-line" id="status-line" hidden>
+          <span id="explorer-meta"></span>
           <span id="explorer-loader" class="loading-inline" hidden>
             <span class="spinner" aria-hidden="true"></span>
-            Checking latest batches…
+            Updating…
           </span>
         </div>
 
@@ -164,13 +132,13 @@
                 <th>Seats</th>
                 <th>Schedule</th>
                 <th>Open For</th>
-                <th class="th-right">Action</th>
+                <th class="th-right">Monitor</th>
               </tr>
             </thead>
             <tbody id="batches-tbody">
               <tr>
                 <td colspan="5" class="empty-cell">
-                  Select a Region and City above to see live batches.
+                  Select a Region and City to view batches.
                 </td>
               </tr>
             </tbody>
@@ -178,8 +146,8 @@
         </div>
       </section>
 
-      <!-- Right: Tabbed Watchlist & Activity (Adapted from HyperUI Tabs 2-dark.html) -->
-      <aside class="panel panel-side" aria-label="Your monitored batches and updates">
+      <!-- Right: Watchlist & Updates (Adapted from HyperUI Tabs 2-dark.html) -->
+      <aside class="panel panel-side" aria-label="Monitored batches and updates">
         <div class="tabs-bar">
           <div role="tablist" aria-label="Watchlist views" class="tablist">
             <button
@@ -223,41 +191,22 @@
           </div>
         </div>
 
-        <!-- Tab 1: To Monitor Batch -->
         <div role="tabpanel" id="panel-pins" aria-labelledby="tab-pins" tabindex="0" class="tab-panel">
-          <p class="panel-note">Alert when seats reopen or change in any pinned batch.</p>
           <ul id="pins-list" class="clean-list">
-            <li class="empty-item">No batches pinned yet. Click <strong>Monitor</strong> on any batch.</li>
+            <li class="empty-item">No pinned batches yet.</li>
           </ul>
         </div>
 
-        <!-- Tab 2: Watched Cities -->
         <div role="tabpanel" id="panel-cities" aria-labelledby="tab-cities" tabindex="0" class="tab-panel" hidden>
-          <p class="panel-note">Alert whenever a brand-new batch opens in these cities.</p>
           <ul id="watches-list" class="clean-list">
-            <li class="empty-item">No cities watched yet. Pick a city and click <strong>+ Watch This City</strong>.</li>
+            <li class="empty-item">No cities watched yet.</li>
           </ul>
         </div>
 
-        <!-- Tab 3: Recent Updates -->
         <div role="tabpanel" id="panel-activity" aria-labelledby="tab-activity" tabindex="0" class="tab-panel" hidden>
-          <div class="panel-note-row">
-            <span class="panel-note">Recent batch &amp; seat changes</span>
-            <label class="chime-toggle">
-              <input type="checkbox" id="sound-chime-toggle" />
-              <span>Sound</span>
-            </label>
-          </div>
           <ul id="alerts-list" class="clean-list">
-            <li class="empty-item">No changes detected yet.</li>
+            <li class="empty-item">No updates yet.</li>
           </ul>
-        </div>
-
-        <div class="side-footer">
-          <div class="scope-row">
-            <span>Use the same list on another device</span>
-            <button type="button" id="copy-sync-btn" class="btn btn-ghost btn-sm">Copy Sync Link</button>
-          </div>
         </div>
       </aside>
     </main>
@@ -268,18 +217,17 @@
     <div class="admin-dialog">
       <div class="admin-head">
         <div>
-          <h2 id="profile-modal-title">Student Profile &amp; Sync</h2>
-          <p class="muted" id="profile-modal-sub">Access your monitored batches &amp; alerts on any phone or laptop.</p>
+          <h2 id="profile-modal-title">Profile &amp; Sync</h2>
+          <p class="muted" id="profile-modal-sub">Sync your batches across phone and laptop.</p>
         </div>
         <button type="button" id="profile-close-btn" class="split-close-btn" aria-label="Close"></button>
       </div>
 
-      <!-- Signed-in view -->
       <div id="profile-signed-in-box" class="admin-form" hidden>
         <div class="clean-item">
           <div class="clean-item-main">
             <span class="clean-item-title" id="profile-handle-display">@student</span>
-            <span class="sub-line" id="profile-name-display">Synced across your devices</span>
+            <span class="sub-line" id="profile-name-display">Synced</span>
           </div>
           <span class="seat-badge seat-badge--open">Synced</span>
         </div>
@@ -289,7 +237,6 @@
         </div>
       </div>
 
-      <!-- Guest Sign-In / Create Profile tabs -->
       <div id="profile-auth-box" class="admin-form">
         <div class="tabs-bar">
           <div role="tablist" aria-label="Profile options" class="tablist">
@@ -312,13 +259,13 @@
             <input type="password" id="login-pin-input" placeholder="4+ characters" autocomplete="current-password" required />
           </label>
           <div class="admin-actions">
-            <button type="submit" id="login-submit-btn" class="btn-minimal">Sign In &amp; Sync</button>
+            <button type="submit" id="login-submit-btn" class="btn-minimal">Sign In</button>
           </div>
         </form>
 
         <form id="profile-register-form" role="tabpanel" aria-labelledby="ptab-register" class="admin-form" hidden>
           <label class="field">
-            <span>Choose a Username</span>
+            <span>Username</span>
             <input type="text" id="reg-handle-input" placeholder="e.g. kartik (3–24 chars)" autocomplete="username" required />
           </label>
           <label class="field">
@@ -327,17 +274,17 @@
           </label>
           <label class="field">
             <span>Passcode (4+ chars)</span>
-            <input type="password" id="reg-pin-input" placeholder="Enter a passcode…" autocomplete="new-password" required />
+            <input type="password" id="reg-pin-input" placeholder="Passcode…" autocomplete="new-password" required />
           </label>
           <div class="admin-actions">
-            <button type="submit" id="reg-submit-btn" class="btn-minimal">Save My Profile</button>
+            <button type="submit" id="reg-submit-btn" class="btn-minimal">Create &amp; Sync</button>
           </div>
         </form>
       </div>
     </div>
   </div>
 
-  <!-- Hidden Owner Admin Modal (only visible via #admin) -->
+  <!-- Hidden Owner Admin Modal (#admin) -->
   <div id="admin-modal" class="admin-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="admin-title">
     <div class="admin-dialog">
       <div class="admin-head">
@@ -345,11 +292,9 @@
           <h2 id="admin-title">Owner Access</h2>
           <p class="muted" id="admin-subtitle">Enter your admin password to continue.</p>
         </div>
-        <!-- Adapted from freefrontend-archive: 2023-pure-css-close-button -->
         <button type="button" id="admin-close-btn" class="split-close-btn" aria-label="Close"></button>
       </div>
 
-      <!-- Step 1: Password Gate Only -->
       <form id="admin-login-form" class="admin-form">
         <label class="field">
           <span>Admin Password</span>
@@ -360,7 +305,6 @@
         </div>
       </form>
 
-      <!-- Step 2: Unlocked Owner Controls -->
       <form id="tg-config-form" class="admin-form" hidden>
         <label class="field">
           <span>Telegram Bot Token</span>
@@ -371,7 +315,7 @@
           <input type="text" id="tg-default-chat-input" placeholder="@icaibatchalerts or -100..." />
         </label>
         <label class="field">
-          <span>Channel Invite Link (if private channel)</span>
+          <span>Channel Invite Link (if private)</span>
           <input type="text" id="tg-channel-url-input" placeholder="https://t.me/+..." />
         </label>
         <label class="field">

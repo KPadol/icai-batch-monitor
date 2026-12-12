@@ -27,9 +27,6 @@ const state = {
   pous: [],
   liveBatches: [],
   liveTargetKey: '',
-  swReg: null,
-  pushSub: null,
-  deferredPrompt: null,
   lastAlertId: 0,
 };
 
@@ -50,24 +47,16 @@ const els = {
   regHandleInput: document.getElementById('reg-handle-input'),
   regNameInput: document.getElementById('reg-name-input'),
   regPinInput: document.getElementById('reg-pin-input'),
-  livePill: document.getElementById('live-pill'),
-  livePillText: document.getElementById('live-pill-text'),
   lastCheckedLine: document.getElementById('last-checked-line'),
-  installPwaBtn: document.getElementById('install-pwa-btn'),
   alertBarDesc: document.getElementById('alert-bar-desc'),
-  iosHint: document.getElementById('ios-hint'),
-  pushToggle: document.getElementById('push-toggle'),
-  pushEnableBtn: document.getElementById('push-enable-btn'),
-  pushTestBtn: document.getElementById('push-test-btn'),
   tgDmBtn: document.getElementById('tg-dm-btn'),
   tgDmLabel: document.getElementById('tg-dm-label'),
-  tgChannelBtn: document.getElementById('tg-channel-btn'),
-  copySyncBtn: document.getElementById('copy-sync-btn'),
   regionSelect: document.getElementById('region-select'),
   pouSelect: document.getElementById('pou-select'),
   courseSelect: document.getElementById('course-select'),
   refreshBatchesBtn: document.getElementById('refresh-batches-btn'),
   watchCityBtn: document.getElementById('watch-city-btn'),
+  statusLine: document.getElementById('status-line'),
   explorerMeta: document.getElementById('explorer-meta'),
   explorerLoader: document.getElementById('explorer-loader'),
   batchesTbody: document.getElementById('batches-tbody'),
@@ -77,7 +66,6 @@ const els = {
   countPins: document.getElementById('count-pins'),
   countWatches: document.getElementById('count-watches'),
   countAlerts: document.getElementById('count-alerts'),
-  soundChimeToggle: document.getElementById('sound-chime-toggle'),
   adminModal: document.getElementById('admin-modal'),
   adminSubtitle: document.getElementById('admin-subtitle'),
   adminCloseBtn: document.getElementById('admin-close-btn'),
@@ -110,39 +98,7 @@ function showToast(msg, isError = false) {
   div.className = `toast${isError ? ' toast--error' : ''}`;
   div.textContent = msg;
   els.toastStack.appendChild(div);
-  setTimeout(() => div.remove(), 3800);
-}
-
-function playAlertChime() {
-  if (!els.soundChimeToggle.checked) return;
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    [523.25, 659.25, 783.99].forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.08, ctx.currentTime + idx * 0.11);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.11 + 0.24);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + idx * 0.11);
-      osc.stop(ctx.currentTime + idx * 0.11 + 0.25);
-    });
-  } catch {
-    // Ignore autoplay errors
-  }
-}
-
-function urlBase64ToUint8Array(base64String) {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = atob(base64);
-  const arr = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
-  return arr;
+  setTimeout(() => div.remove(), 3600);
 }
 
 async function api(path, options = {}) {
@@ -156,103 +112,17 @@ async function api(path, options = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Something went wrong (${res.status})`);
+    throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data;
 }
 
-function updatePushUi() {
-  const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-  els.iosHint.hidden = !(isIos && !isStandalone);
-
-  if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-    els.pushToggle.disabled = true;
-    els.pushEnableBtn.disabled = true;
-    els.pushEnableBtn.textContent = 'Unavailable Here';
-    els.pushTestBtn.hidden = true;
-    return;
-  }
-
-  const perm = Notification.permission;
-  const active = Boolean(state.pushSub);
-  els.pushToggle.checked = active;
-  els.pushTestBtn.hidden = !active;
-  els.pushEnableBtn.classList.toggle('is-active', active);
-
-  if (perm === 'granted' && active) {
-    els.pushEnableBtn.textContent = 'Phone Alerts On ✓';
-    els.alertBarDesc.textContent = 'You will get instant alerts only for your watched cities and pinned batches.';
-  } else if (perm === 'denied') {
-    els.pushEnableBtn.textContent = 'Blocked in Browser';
-    els.alertBarDesc.textContent = 'Browser notifications are blocked in site settings — use Telegram or allow notifications in browser settings.';
-  } else {
-    els.pushEnableBtn.textContent = 'Turn On Phone Alerts';
-    els.alertBarDesc.textContent = 'Get notified the moment a new batch opens or a seat becomes available.';
-  }
-}
-
-async function syncPushSubscription(explicit = false) {
-  if (!state.pushSub) return;
-  await api('/api/push/subscribe', {
-    method: 'POST',
-    body: JSON.stringify({
-      profileId: state.profileId,
-      subscription: state.pushSub.toJSON(),
-      scope: { mode: 'profile' },
-      label: navigator.userAgent.slice(0, 48),
-      explicit,
-    }),
-  });
-}
-
-async function enableWebPush() {
-  if (!state.swReg) {
-    throw new Error('Please reload the page and try again.');
-  }
-  const perm = await Notification.requestPermission();
-  if (perm !== 'granted') {
-    updatePushUi();
-    throw new Error('Notification permission was not allowed.');
-  }
-
-  let sub = await state.swReg.pushManager.getSubscription();
-  if (!sub) {
-    if (!state.meta?.vapidPublicKey) {
-      throw new Error('Push service is still initializing.');
-    }
-    sub = await state.swReg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(state.meta.vapidPublicKey),
-    });
-  }
-  state.pushSub = sub;
-  await syncPushSubscription(true);
-  updatePushUi();
-  await refreshDashboard();
-  showToast('Phone alerts are now turned on!');
-}
-
-async function disableWebPush() {
-  if (!state.pushSub) return;
-  const endpoint = state.pushSub.endpoint;
-  await state.pushSub.unsubscribe();
-  await api('/api/push/unsubscribe', {
-    method: 'POST',
-    body: JSON.stringify({ endpoint }),
-  });
-  state.pushSub = null;
-  updatePushUi();
-  await refreshDashboard();
-  showToast('Phone alerts turned off.');
-}
-
 function formatPlainAlert(a) {
   if (a.event_type === 'NEW_BATCH') {
-    return `New batch opened in ${a.pou_name}: ${a.batch_no} (${a.new_seats} seats)`;
+    return `New batch in ${a.pou_name}: ${a.batch_no} (${a.new_seats} seats)`;
   }
   if (a.event_type === 'SEAT_REOPENED') {
-    return `Seats reopened in ${a.pou_name}: ${a.batch_no} now has ${a.new_seats} seat(s)`;
+    return `Seats reopened in ${a.pou_name}: ${a.batch_no} (${a.new_seats} left)`;
   }
   if (a.event_type === 'BATCH_FULL') {
     return `${a.batch_no} (${a.pou_name}) is now full`;
@@ -268,7 +138,6 @@ function renderDashboard(data) {
   els.countWatches.textContent = watches.length;
   els.countAlerts.textContent = alerts.length;
 
-  // Student Profile UI state
   if (data.profile?.handle) {
     els.profileBtn.textContent = `@${data.profile.handle}`;
     els.profileBtn.classList.add('btn-pin-active');
@@ -283,33 +152,20 @@ function renderDashboard(data) {
     els.profileAuthBox.hidden = false;
   }
 
-  const checkedText = stats.lastPollAt
-    ? `Last checked at ${new Date(stats.lastPollAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-    : 'Auto-checking ICITSS & AICITSS batches';
-  els.lastCheckedLine.textContent = checkedText;
-  els.livePillText.textContent = 'Live';
+  els.lastCheckedLine.textContent = stats.lastPollAt
+    ? `Checked ${new Date(stats.lastPollAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    : 'ICITSS · AICITSS';
 
-  // 1-Tap Personal Telegram Bot Deep Link (t.me/<bot>?start=<profileId>)
   if (telegram.configured && telegram.botUsername) {
     els.tgDmBtn.hidden = false;
     els.tgDmBtn.href = `https://t.me/${encodeURIComponent(telegram.botUsername)}?start=${encodeURIComponent(state.profileId)}`;
-    els.tgDmBtn.classList.toggle('btn-pin-active', Boolean(telegram.linkedToProfile));
-    els.tgDmLabel.innerHTML = telegram.linkedToProfile
-      ? 'Telegram Linked ✓'
-      : 'Get My Telegram Alerts <span class="sheen-shift" aria-hidden="true">↗</span>';
+    els.tgDmBtn.classList.toggle('is-active', Boolean(telegram.linkedToProfile));
+    els.tgDmLabel.textContent = telegram.linkedToProfile ? 'Telegram Linked ✓' : 'Get Telegram Alerts ↗';
+    els.alertBarDesc.textContent = telegram.linkedToProfile
+      ? 'Telegram bot linked — alerts will arrive for your watched cities and batches.'
+      : 'Receive instant batch launch & seat alerts on Telegram.';
   } else {
     els.tgDmBtn.hidden = true;
-  }
-
-  // Optional Public Channel link
-  if (telegram.configured && telegram.channelUrl) {
-    els.tgChannelBtn.hidden = false;
-    els.tgChannelBtn.href = telegram.channelUrl;
-  } else if (telegram.configured && telegram.defaultChatId && telegram.defaultChatId.startsWith('@')) {
-    els.tgChannelBtn.hidden = false;
-    els.tgChannelBtn.href = `https://t.me/${encodeURIComponent(telegram.defaultChatId.slice(1))}`;
-  } else {
-    els.tgChannelBtn.hidden = true;
   }
 
   if (telegram.defaultChatId && !els.tgDefaultChatInput.value) {
@@ -322,9 +178,8 @@ function renderDashboard(data) {
     els.tgChannelModeSelect.value = telegram.channelMode;
   }
 
-  // Tab 1: To Monitor Batch
   if (!pins.length) {
-    els.pinsList.innerHTML = '<li class="empty-item">No batches pinned yet. Click <strong>Monitor</strong> on any batch.</li>';
+    els.pinsList.innerHTML = '<li class="empty-item">No pinned batches yet.</li>';
   } else {
     els.pinsList.innerHTML = pins.map((p) => {
       const seatClass = p.last_seats === 0 ? 'full' : p.last_seats <= 5 ? 'low' : 'open';
@@ -335,7 +190,7 @@ function renderDashboard(data) {
             <span class="clean-item-title batch-code">${esc(p.batch_no)}</span>
             <span class="sub-line">
               <span class="seat-badge seat-badge--${seatClass}">${esc(seatLabel)}</span>
-              · ${esc(p.pou_name)} · ${esc(p.course_name)}
+              · ${esc(p.pou_name)}
             </span>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" data-unpin="${esc(p.batch_no)}">Remove</button>
@@ -344,9 +199,8 @@ function renderDashboard(data) {
     }).join('');
   }
 
-  // Tab 2: Watched Cities
   if (!watches.length) {
-    els.watchesList.innerHTML = '<li class="empty-item">No cities watched yet. Pick a city and click <strong>+ Watch This City</strong>.</li>';
+    els.watchesList.innerHTML = '<li class="empty-item">No cities watched yet.</li>';
   } else {
     els.watchesList.innerHTML = watches.map((w) => `
       <li class="clean-item">
@@ -359,13 +213,11 @@ function renderDashboard(data) {
     `).join('');
   }
 
-  // Tab 3: Activity
   if (!alerts.length) {
-    els.alertsList.innerHTML = '<li class="empty-item">No updates for your watches yet.</li>';
+    els.alertsList.innerHTML = '<li class="empty-item">No updates yet.</li>';
   } else {
     const newestId = alerts[0].id;
     if (state.lastAlertId && newestId > state.lastAlertId) {
-      playAlertChime();
       showToast(formatPlainAlert(alerts[0]));
     }
     state.lastAlertId = newestId;
@@ -386,7 +238,7 @@ function renderDashboard(data) {
 function renderLiveBatchesTable() {
   const batches = state.liveBatches;
   if (!batches.length) {
-    els.batchesTbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No batches available right now for this selection.</td></tr>';
+    els.batchesTbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No batches available for this selection.</td></tr>';
     return;
   }
 
@@ -447,7 +299,7 @@ async function loadPousForRegion(regionId) {
   els.pouSelect.disabled = true;
   els.refreshBatchesBtn.disabled = true;
   els.watchCityBtn.disabled = true;
-  els.pouSelect.innerHTML = '<option value="">Loading cities…</option>';
+  els.pouSelect.innerHTML = '<option value="">Loading…</option>';
   try {
     const data = await api(`/api/icai/pous?region=${encodeURIComponent(regionId)}`);
     state.pous = data.pous || [];
@@ -460,7 +312,7 @@ async function loadPousForRegion(regionId) {
       state.pous.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
     els.pouSelect.disabled = false;
   } catch (err) {
-    els.pouSelect.innerHTML = '<option value="">Could not load cities</option>';
+    els.pouSelect.innerHTML = '<option value="">Failed to load</option>';
     showToast(err.message, true);
   }
 }
@@ -474,12 +326,13 @@ async function fetchLiveBatches(force = false) {
   const pouName = els.pouSelect.options[els.pouSelect.selectedIndex]?.textContent || pouId;
   const qs = `region=${encodeURIComponent(regionId)}&pou=${encodeURIComponent(pouId)}&course=${encodeURIComponent(courseId)}`;
   state.liveTargetKey = `${regionId}:${pouId}:${courseId}`;
+  els.statusLine.hidden = false;
 
   try {
     const cached = await api(`/api/icai/batches?${qs}&cacheOnly=1`);
     if (cached.batches && cached.batches.length) {
       state.liveBatches = cached.batches;
-      els.explorerMeta.textContent = `${state.liveBatches.length} batch(es) in ${pouName}`;
+      els.explorerMeta.textContent = `${state.liveBatches.length} batch(es) · ${pouName}`;
       renderLiveBatchesTable();
     }
   } catch {
@@ -492,7 +345,7 @@ async function fetchLiveBatches(force = false) {
     const data = await api(`/api/icai/batches?${qs}${force ? '&force=1' : ''}`);
     state.liveBatches = data.batches || [];
     const ts = data.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'just now';
-    els.explorerMeta.textContent = `${state.liveBatches.length} batch(es) in ${pouName} · Updated ${ts}`;
+    els.explorerMeta.textContent = `${state.liveBatches.length} batch(es) · ${pouName} · ${ts}`;
     renderLiveBatchesTable();
   } catch (err) {
     showToast(err.message, true);
@@ -520,9 +373,8 @@ async function watchCurrentCityCourse() {
       method: 'POST',
       body: JSON.stringify({ profileId: state.profileId, regionId, regionName, pouId, pouName, courseId, courseName, initialBatches }),
     });
-    if (state.pushSub) await syncPushSubscription();
     await refreshDashboard();
-    showToast(`Now watching ${pouName} for new batches.`);
+    showToast(`Watching ${pouName} for new batches.`);
   } catch (err) {
     showToast(err.message, true);
   } finally {
@@ -594,62 +446,53 @@ function syncAdminHash() {
   }
 }
 
+async function copySyncLink() {
+  const syncUrl = `${window.location.origin}/?p=${encodeURIComponent(state.profileId)}`;
+  try {
+    await navigator.clipboard.writeText(syncUrl);
+    showToast('Sync link copied!');
+  } catch {
+    window.prompt('Copy your sync link:', syncUrl);
+  }
+}
+
 async function init() {
   setupTabs();
   syncAdminHash();
   window.addEventListener('hashchange', syncAdminHash);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!els.profileModal.hidden) els.profileModal.hidden = true;
+      if (!els.adminModal.hidden) {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+        syncAdminHash();
+      }
+    }
+  });
 
   els.adminCloseBtn.addEventListener('click', () => {
     history.replaceState(null, '', window.location.pathname + window.location.search);
     syncAdminHash();
   });
 
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    state.deferredPrompt = e;
-    els.installPwaBtn.hidden = false;
-  });
-
-  els.installPwaBtn.addEventListener('click', async () => {
-    if (!state.deferredPrompt) return;
-    state.deferredPrompt.prompt();
-    await state.deferredPrompt.userChoice;
-    state.deferredPrompt = null;
-    els.installPwaBtn.hidden = true;
-    updatePushUi();
-  });
-
-  if ('serviceWorker' in navigator) {
-    try {
-      state.swReg = await navigator.serviceWorker.register('/sw.js');
-      state.pushSub = await state.swReg.pushManager.getSubscription();
-    } catch {
-      // Non-fatal
-    }
-  }
-
   try {
     state.meta = await api('/api/meta');
-    els.regionSelect.innerHTML = '<option value="">Select region…</option>' +
+    els.regionSelect.innerHTML = '<option value="">Select…</option>' +
       state.meta.regions.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('');
     els.courseSelect.innerHTML = '<option value="ALL">All Courses</option>' +
       state.meta.courses.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
     await refreshDashboard();
-    if (state.pushSub) {
-      syncPushSubscription().catch(() => {});
-    }
   } catch (err) {
     showToast(err.message, true);
   }
-
-  updatePushUi();
 
   els.regionSelect.addEventListener('change', () => {
     if (els.regionSelect.value) {
       loadPousForRegion(els.regionSelect.value);
     } else {
       els.pouSelect.disabled = true;
-      els.pouSelect.innerHTML = '<option value="">Select region first…</option>';
+      els.pouSelect.innerHTML = '<option value="">Region first</option>';
     }
   });
 
@@ -686,8 +529,7 @@ async function init() {
           method: 'POST',
           body: JSON.stringify({ ...batch, profileId: state.profileId, regionName }),
         });
-        if (state.pushSub) await syncPushSubscription();
-        showToast(`Monitoring ${batch.batchNo} for seat updates.`);
+        showToast(`Monitoring ${batch.batchNo}.`);
       }
       await refreshDashboard();
     } catch (err) {
@@ -719,48 +561,7 @@ async function init() {
     }
   });
 
-  els.pushToggle.addEventListener('change', async () => {
-    try {
-      if (els.pushToggle.checked) await enableWebPush();
-      else await disableWebPush();
-    } catch (err) {
-      els.pushToggle.checked = Boolean(state.pushSub);
-      showToast(err.message, true);
-    }
-  });
-
-  els.pushEnableBtn.addEventListener('click', async () => {
-    if (state.pushSub) {
-      await disableWebPush().catch((err) => showToast(err.message, true));
-    } else {
-      await enableWebPush().catch((err) => showToast(err.message, true));
-    }
-  });
-
-  els.pushTestBtn.addEventListener('click', async () => {
-    if (!state.pushSub) return;
-    try {
-      await api('/api/push/test', {
-        method: 'POST',
-        body: JSON.stringify({ subscription: state.pushSub.toJSON() }),
-      });
-      showToast('Test notification sent!');
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
-  els.copySyncBtn.addEventListener('click', async () => {
-    const syncUrl = `${window.location.origin}/?p=${encodeURIComponent(state.profileId)}`;
-    try {
-      await navigator.clipboard.writeText(syncUrl);
-      showToast('Sync link copied! Open it on your phone or laptop.');
-    } catch {
-      window.prompt('Copy your personal sync link:', syncUrl);
-    }
-  });
-
-  // Student Profile Modal Handlers
+  // Profile Modal Handlers
   els.profileBtn.addEventListener('click', () => {
     els.profileModal.hidden = false;
   });
@@ -769,15 +570,12 @@ async function init() {
     els.profileModal.hidden = true;
   });
 
-  els.profileCopyLinkBtn.addEventListener('click', () => {
-    els.copySyncBtn.click();
-  });
+  els.profileCopyLinkBtn.addEventListener('click', copySyncLink);
 
   els.profileSignoutBtn.addEventListener('click', async () => {
     const rand = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
     state.profileId = `stu_${rand}`;
     localStorage.setItem('icai_profile_id', state.profileId);
-    if (state.pushSub) await syncPushSubscription(false).catch(() => {});
     await refreshDashboard();
     els.profileModal.hidden = true;
     showToast('Signed out on this device.');
@@ -796,7 +594,6 @@ async function init() {
       state.profileId = res.profile.profileId;
       localStorage.setItem('icai_profile_id', state.profileId);
       els.loginPinInput.value = '';
-      if (state.pushSub) await syncPushSubscription(false).catch(() => {});
       await refreshDashboard();
       els.profileModal.hidden = true;
       showToast(`Signed in as @${res.profile.handle}!`);
@@ -821,13 +618,13 @@ async function init() {
       els.regPinInput.value = '';
       await refreshDashboard();
       els.profileModal.hidden = true;
-      showToast(`Profile @${res.profile.handle} created & synced!`);
+      showToast(`Profile @${res.profile.handle} created!`);
     } catch (err) {
       showToast(err.message, true);
     }
   });
 
-  // Hidden Admin Handlers (#admin)
+  // Admin Handlers (#admin)
   function adminHeaders() {
     return { 'X-Admin-Key': sessionStorage.getItem('icai_admin_key') || els.adminKeyInput.value.trim() };
   }
@@ -897,7 +694,7 @@ async function init() {
         headers: adminHeaders(),
         body: '{}',
       });
-      showToast('Welcome guide with Start Bot button posted & pinned in channel!');
+      showToast('Welcome guide posted to channel!');
     } catch (err) {
       showToast(err.message, true);
     } finally {
