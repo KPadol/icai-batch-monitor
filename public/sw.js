@@ -1,4 +1,4 @@
-const CACHE_NAME = 'icai-batch-monitor-v15';
+const CACHE_NAME = 'icai-batch-monitor-v14';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

@@ -10,8 +10,6 @@ import {
   formatBatchDetailsLines,
   escapeTgHtml,
   matchesSubscriberScope,
-  normalizeWhatsappPhone,
-  sendCallMeBotWhatsapp,
   sendWebPushAlert,
   sendTelegramMessage,
   checkChannelMembership,
@@ -209,10 +207,9 @@ export async function runPollCycle(env) {
     );
     const pushSubs = await store.getPushSubscriptions();
     const tg = await store.getTelegramRuntime(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
-    const waSubs = await store.getWhatsappSubscribers();
 
     for (const ev of events) {
-      const { pushPayload, telegramHtml, whatsappText } = formatAlertContent(ev);
+      const { pushPayload, telegramHtml } = formatAlertContent(ev);
       let pushSent = 0;
       let tgSent = 0;
 
@@ -225,13 +222,6 @@ export async function runPollCycle(env) {
             if (res.ok) pushSent++;
             if (res.expired) await store.removePushSubscription(sub.endpoint);
           }),
-      );
-
-      // Fan out CallMeBot WhatsApp alerts strictly to matching student profiles
-      await Promise.all(
-        waSubs
-          .filter((wa) => matchesSubscriberScope({ mode: 'profile' }, ev, wa.profile_id))
-          .map((wa) => sendCallMeBotWhatsapp(wa.phone, wa.api_key, whatsappText)),
       );
 
       // Fan out Telegram alerts: personal DMs per profile + optional curated/all channel
@@ -602,49 +592,6 @@ export default {
           vapidKeys,
         );
         return json(res, res.ok ? 200 : 502);
-      }
-
-      if (path === '/api/whatsapp/save' && request.method === 'POST') {
-        const profileId = getProfileId(request, url);
-        const body = await request.json().catch(() => ({}));
-        const norm = normalizeWhatsappPhone(body.phone);
-        if (!norm.ok) {
-          return json({ error: norm.error }, 400);
-        }
-        const cleanKey = String(body.apiKey || '').trim();
-        if (!cleanKey || cleanKey.length < 4) {
-          return json({ error: 'Enter the CallMeBot API key sent to you on WhatsApp.' }, 400);
-        }
-
-        const verifyMsg = [
-          '✅ *ICAI Batch Monitor — WhatsApp Connected!*',
-          '',
-          'You will now receive alerts here whenever:',
-          '• A batch in *Currently Monitoring* changes seats or reopens (0 → >0)',
-          '• A new batch opens in *Monitoring Batches in City*',
-        ].join('\n');
-
-        const sent = await sendCallMeBotWhatsapp(norm.phone, cleanKey, verifyMsg);
-        if (!sent.ok) {
-          return json(
-            {
-              error: `CallMeBot could not send the confirmation message (${sent.error}). Double-check that you messaged CallMeBot first and entered your country code + API key correctly.`,
-            },
-            400,
-          );
-        }
-
-        const saved = await store.saveWhatsappSubscriber({
-          profileId,
-          phone: norm.phone,
-          apiKey: cleanKey,
-        });
-        return json(saved);
-      }
-
-      if (path === '/api/whatsapp' && request.method === 'DELETE') {
-        const profileId = getProfileId(request, url);
-        return json(await store.removeWhatsappSubscriber(profileId));
       }
 
       if (path === '/api/admin/verify' && request.method === 'GET') {
