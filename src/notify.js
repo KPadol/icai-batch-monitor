@@ -319,7 +319,7 @@ export function normalizeNtfyTopic(raw = '') {
   return clean;
 }
 
-export function buildNtfyMessage(event) {
+export function buildNtfyMessage(event, manageUrl = '') {
   const { title } = formatAlertContent(event);
   const seats = Number(event.newSeats ?? 0);
   const prev = event.prevSeats !== null && event.prevSeats !== undefined ? Number(event.prevSeats) : null;
@@ -350,13 +350,55 @@ export function buildNtfyMessage(event) {
     tags = ['lock'];
   }
 
+  const actions = [{ action: 'view', label: 'Open ICAI Portal', url: ICAI_URL, clear: true }];
+  if (manageUrl) {
+    actions.push({ action: 'view', label: 'Manage Alerts', url: manageUrl, clear: true });
+  }
+
   return {
     title,
     message: lines.join('\n'),
     priority,
     tags,
-    click: ICAI_URL,
-    actions: [{ action: 'view', label: 'Open ICAI Portal', url: ICAI_URL, clear: true }],
+    click: manageUrl || ICAI_URL,
+    actions,
+  };
+}
+
+export function buildNtfyWelcomeNotice(summary, manageUrl = '') {
+  const pins = Array.isArray(summary?.pins) ? summary.pins : [];
+  const watches = Array.isArray(summary?.watches) ? summary.watches : [];
+
+  const lines = [
+    `Currently Monitoring: ${pins.length} batch(es)`,
+    `Monitoring Batches in City: ${watches.length} city alert(s)`,
+  ];
+
+  if (pins.length) {
+    lines.push('');
+    pins.slice(0, 3).forEach((p) => {
+      const dates = p.from_date ? `${p.from_date}${p.to_date ? ` - ${p.to_date}` : ''}` : '';
+      const sched = [dates, p.batch_time].filter(Boolean).join(' · ');
+      lines.push(`• ${p.batch_no} (${p.last_seats ?? 0} seats)${sched ? ` | ${sched}` : ''}`);
+    });
+    if (pins.length > 3) lines.push(`• +${pins.length - 3} more batch(es)`);
+  }
+
+  lines.push('', 'Future pings will arrive ONLY when a new batch opens or seats change.');
+
+  const actions = [];
+  if (manageUrl) {
+    actions.push({ action: 'view', label: 'Manage Alerts', url: manageUrl, clear: true });
+  }
+  actions.push({ action: 'view', label: 'Open ICAI Portal', url: ICAI_URL, clear: true });
+
+  return {
+    title: 'ICAI Batch Monitor — ntfy Active!',
+    message: lines.join('\n'),
+    priority: 4,
+    tags: ['white_check_mark'],
+    click: manageUrl || ICAI_URL,
+    actions,
   };
 }
 
@@ -389,7 +431,7 @@ export async function sendNtfyNotice({ topic, title, message, priority = 3, tags
   }
 }
 
-export async function sendNtfyAlert({ topic, event, baseUrl = 'https://ntfy.sh' }) {
-  const payload = buildNtfyMessage(event);
+export async function sendNtfyAlert({ topic, event, manageUrl = '', baseUrl = 'https://ntfy.sh' }) {
+  const payload = buildNtfyMessage(event, manageUrl);
   return sendNtfyNotice({ topic, baseUrl, ...payload });
 }

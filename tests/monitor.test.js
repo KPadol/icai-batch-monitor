@@ -14,6 +14,7 @@ import {
   matchesSubscriberScope,
   normalizeNtfyTopic,
   buildNtfyMessage,
+  buildNtfyWelcomeNotice,
   shortHash8,
 } from '../src/notify.js';
 import {
@@ -269,22 +270,40 @@ test('normalizeNtfyTopic and buildNtfyMessage format change alerts cleanly', () 
   assert.equal(normalizeNtfyTopic('bad'), null);
   assert.equal(normalizeNtfyTopic('has spaces!'), null);
 
-  const payload = buildNtfyMessage({
-    eventType: 'SEAT_REOPENED',
-    batchNo: 'AdvICITSSMCS__MUMBAI_196',
-    pouName: 'MUMBAI',
-    courseName: 'MCS',
-    prevSeats: 0,
-    newSeats: 3,
-    fromDate: '04/01/2027',
-    toDate: '22/01/2027',
-    batchTime: '8-0-AM to 2-0-PM',
-    openFor: 'General',
-    createdAt: '2026-12-13T00:00:00Z',
-  });
+  const payload = buildNtfyMessage(
+    {
+      eventType: 'SEAT_REOPENED',
+      batchNo: 'AdvICITSSMCS__MUMBAI_196',
+      pouName: 'MUMBAI',
+      courseName: 'MCS',
+      prevSeats: 0,
+      newSeats: 3,
+      fromDate: '04/01/2027',
+      toDate: '22/01/2027',
+      batchTime: '8-0-AM to 2-0-PM',
+      openFor: 'General',
+      createdAt: '2026-12-13T00:00:00Z',
+    },
+    'https://icai-batch-monitor.pages.dev/?p=stu_123',
+  );
   assert.equal(payload.priority, 5);
   assert.deepEqual(payload.tags, ['rotating_light']);
   assert.match(payload.message, /0 -> 3 seats/);
   assert.match(payload.message, /Dates: 04\/01\/2027 to 22\/01\/2027/);
   assert.match(payload.message, /Timing: 8-0-AM to 2-0-PM/);
+  assert.equal(payload.actions.length, 2);
+  assert.equal(payload.actions[1].label, 'Manage Alerts');
+  assert.equal(payload.actions[1].url, 'https://icai-batch-monitor.pages.dev/?p=stu_123');
+
+  const welcome = buildNtfyWelcomeNotice(
+    {
+      pins: [{ batch_no: 'B1', last_seats: 2, from_date: '04/01/2027', to_date: '22/01/2027', batch_time: '8-0-AM to 2-0-PM' }],
+      watches: [{ id: 'w1' }],
+    },
+    'https://icai-batch-monitor.pages.dev/?p=stu_123',
+  );
+  assert.equal(welcome.title, 'ICAI Batch Monitor — ntfy Active!');
+  assert.match(welcome.message, /Currently Monitoring: 1 batch/);
+  assert.match(welcome.message, /Monitoring Batches in City: 1 city alert/);
+  assert.equal(welcome.actions[0].label, 'Manage Alerts');
 });

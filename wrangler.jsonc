@@ -28,6 +28,7 @@
   },
   "vars": {
     "APP_NAME": "ICAI Batch Monitor",
+    "PUBLIC_URL": "https://icai-batch-monitor.pages.dev",
     "VAPID_SUBJECT": "mailto:alerts@icai-batch-monitor.local",
     "ICAI_URL": "https://www.icaionlineregistration.org/launchbatchdetail.aspx"
   }

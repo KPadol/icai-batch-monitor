@@ -625,13 +625,17 @@ async function init() {
     const topic = els.ntfyTopicInput.value.trim();
     els.ntfySaveBtn.disabled = true;
     try {
-      await api('/api/ntfy/subscribe', {
+      const res = await api('/api/ntfy/subscribe', {
         method: 'POST',
         body: JSON.stringify({ profileId: state.profileId, topic, explicit: true }),
       });
       await refreshDashboard();
       els.ntfyModal.hidden = true;
-      showToast(`ntfy alerts active for "${topic}".`);
+      showToast(
+        res.firstPushOk
+          ? `ntfy active — first notification sent to "${topic}"!`
+          : `ntfy alerts active for "${topic}".`,
+      );
     } catch (err) {
       showToast(err.message, true);
     } finally {

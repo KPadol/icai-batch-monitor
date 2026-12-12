@@ -17,6 +17,7 @@ import {
   setTelegramWebhook,
   setTelegramCommands,
   normalizeNtfyTopic,
+  buildNtfyWelcomeNotice,
   sendNtfyAlert,
   sendNtfyNotice,
 } from './notify.js';
@@ -38,6 +39,11 @@ function json(data, status = 200) {
       'Cache-Control': 'no-store',
     },
   });
+}
+
+function resolvePublicOrigin(env, urlOrigin = '') {
+  if (urlOrigin && !urlOrigin.includes('.workers.dev')) return urlOrigin;
+  return env.PUBLIC_URL || 'https://icai-batch-monitor.pages.dev';
 }
 
 export function sanitizeProfileId(raw) {
@@ -231,18 +237,27 @@ export async function runPollCycle(env) {
       );
 
       // Fan out ntfy.sh push alerts strictly for matching profiles (only on real changes)
+      const publicOrigin = resolvePublicOrigin(env);
       const matchedSet = new Set(ev.matchedProfileIds || []);
       const sentNtfyTopics = new Set();
       const ntfyTargets = ntfySubs
         .filter((sub) => sub.topic && matchedSet.has(sub.profile_id))
-        .map((sub) => sub.topic);
+        .map((sub) => ({
+          topic: sub.topic,
+          manageUrl: `${publicOrigin}/?p=${encodeURIComponent(sub.profile_id)}`,
+        }));
       if (publicNtfyTopic && (tg.channelMode !== 'admin' || matchedSet.has('admin'))) {
-        ntfyTargets.push(publicNtfyTopic);
+        ntfyTargets.push({ topic: publicNtfyTopic, manageUrl: publicOrigin });
       }
-      for (const topic of ntfyTargets) {
-        if (sentNtfyTopics.has(topic)) continue;
-        sentNtfyTopics.add(topic);
-        const res = await sendNtfyAlert({ topic, event: ev, baseUrl: ntfyBaseUrl });
+      for (const target of ntfyTargets) {
+        if (sentNtfyTopics.has(target.topic)) continue;
+        sentNtfyTopics.add(target.topic);
+        const res = await sendNtfyAlert({
+          topic: target.topic,
+          event: ev,
+          manageUrl: target.manageUrl,
+          baseUrl: ntfyBaseUrl,
+        });
         if (res.ok) pushSent++;
       }
 
@@ -625,19 +640,19 @@ export default {
         }
         const saved = await store.saveProfileNtfy(profileId, cleanTopic, true);
         const ntfyBaseUrl = env.NTFY_BASE_URL || 'https://ntfy.sh';
-        if (body.explicit) {
-          ctx.waitUntil(
-            sendNtfyNotice({
-              topic: cleanTopic,
-              baseUrl: ntfyBaseUrl,
-              title: 'ICAI Batch Monitor — ntfy Linked!',
-              message: 'You will receive alerts here only when a new batch opens or seats change.',
-              tags: ['white_check_mark'],
-              click: url.origin,
-            }),
-          );
+        let firstPushOk = false;
+        if (body.silent !== true) {
+          const summary = await store.getProfileSummary(profileId);
+          const manageUrl = `${resolvePublicOrigin(env, url.origin)}/?p=${encodeURIComponent(profileId)}`;
+          const welcome = buildNtfyWelcomeNotice(summary, manageUrl);
+          const pushRes = await sendNtfyNotice({
+            topic: cleanTopic,
+            baseUrl: ntfyBaseUrl,
+            ...welcome,
+          });
+          firstPushOk = Boolean(pushRes.ok);
         }
-        return json({ ntfy: { topic: saved.topic, active: Boolean(saved.active) } });
+        return json({ ntfy: { topic: saved.topic, active: Boolean(saved.active) }, firstPushOk });
       }
 
       if (path === '/api/ntfy/subscribe' && request.method === 'DELETE') {
