@@ -165,7 +165,12 @@ function renderDashboard(data) {
     ? `Checked ${new Date(stats.lastPollAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
     : 'ICITSS · AICITSS';
 
-  const defaultTopic = `icai-${state.profileId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20)}`;
+  const topicSeed = (data.profile?.handle || state.profileId)
+    .replace(/^(stu_|tg_|p_)/i, '')
+    .replace(/[^A-Za-z0-9]/g, '')
+    .toLowerCase();
+  const shortSlug = (topicSeed || 'alert1').slice(0, 6).padEnd(4, '0');
+  const defaultTopic = `icai-${shortSlug}`;
   const activeTopic = ntfy.topic || defaultTopic;
   if (document.activeElement !== els.ntfyTopicInput) {
     els.ntfyTopicInput.value = activeTopic;
