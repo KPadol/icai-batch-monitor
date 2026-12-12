@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#09090b" />
-  <meta name="description" content="Auto-check ICAI ICITSS &amp; AICITSS batch launches and seat openings with instant Web Push PWA &amp; Telegram alerts." />
+  <meta name="description" content="Auto-check ICAI ICITSS &amp; AICITSS batch launches and seat openings with instant Telegram &amp; WhatsApp alerts." />
   <link rel="canonical" href="https://icai-batch-monitor.pages.dev/" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="ICAI Batch Monitor — Live Seat &amp; Batch Alerts" />
-  <meta property="og:description" content="Get instant Web Push PWA and Telegram alerts when new ICAI batches open or cancelled seats free up." />
+  <meta property="og:description" content="Get instant Telegram &amp; WhatsApp alerts when new ICAI batches open or cancelled seats free up." />
   <meta property="og:url" content="https://icai-batch-monitor.pages.dev/" />
   <meta property="og:image" content="https://icai-batch-monitor.pages.dev/social-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -43,6 +43,7 @@
       </div>
 
       <div class="topbar-actions">
+        <button type="button" id="guide-btn" class="btn btn-ghost">Setup Guide</button>
         <button type="button" id="profile-btn" class="btn btn-ghost">Profile / Sync</button>
         <a
           href="https://www.icaionlineregistration.org/launchbatchdetail.aspx"
@@ -55,13 +56,14 @@
       </div>
     </header>
 
-    <!-- Slim Telegram Alert Bar -->
-    <section class="alert-bar" aria-label="Telegram alerts">
+    <!-- Slim Alert Bar -->
+    <section class="alert-bar" aria-label="Notification alerts">
       <div class="alert-bar-copy">
-        <p id="alert-bar-desc">Receive instant batch launch &amp; seat alerts on Telegram.</p>
+        <p id="alert-bar-desc">Receive instant batch launch &amp; seat alerts on Telegram &amp; WhatsApp.</p>
       </div>
 
       <div class="alert-bar-controls">
+        <button type="button" id="wa-btn" class="btn btn-ghost">WhatsApp Alerts</button>
         <a
           id="tg-dm-btn"
           href="#"
@@ -280,6 +282,130 @@
             <button type="submit" id="reg-submit-btn" class="btn-minimal">Create &amp; Sync</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- WhatsApp (CallMeBot) Setup Modal -->
+  <div id="wa-modal" class="admin-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="wa-title">
+    <div class="admin-dialog">
+      <div class="admin-head">
+        <div>
+          <h2 id="wa-title">WhatsApp Alerts (CallMeBot)</h2>
+          <p class="muted">Free personal WhatsApp alerts via CallMeBot.</p>
+        </div>
+        <button type="button" id="wa-close-btn" class="split-close-btn" aria-label="Close"></button>
+      </div>
+
+      <ol class="guide-steps">
+        <li>
+          Save <strong>+34 666 38 75 36</strong> as <em>CallMeBot</em> in your phone contacts and send:
+          <code>I allow callmebot to send me messages</code>
+          <div class="guide-inline-actions">
+            <a
+              href="https://wa.me/34666387536?text=I%20allow%20callmebot%20to%20send%20me%20messages"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-ghost btn-sm"
+            >
+              Message CallMeBot ↗
+            </a>
+          </div>
+        </li>
+        <li>Wait ~15 seconds for CallMeBot to reply on WhatsApp with your <strong>API Key</strong>.</li>
+        <li>Enter your WhatsApp number (with country code) &amp; API Key below to verify.</li>
+      </ol>
+
+      <div id="wa-linked-box" class="wa-status-box" hidden>
+        <div>
+          <span class="sub-line">Connected Number</span>
+          <strong id="wa-phone-display">••••</strong>
+        </div>
+        <button type="button" id="wa-remove-btn" class="btn btn-ghost btn-sm">Disconnect</button>
+      </div>
+
+      <form id="wa-form" class="admin-form">
+        <label class="field">
+          <span>WhatsApp Number (with country code, no +)</span>
+          <input
+            type="tel"
+            id="wa-phone-input"
+            placeholder="e.g. 919876543210"
+            inputmode="numeric"
+            autocomplete="tel"
+            required
+          />
+        </label>
+        <label class="field">
+          <span>CallMeBot API Key</span>
+          <input
+            type="text"
+            id="wa-apikey-input"
+            placeholder="e.g. 1234567"
+            autocomplete="off"
+            required
+          />
+        </label>
+        <div class="admin-actions">
+          <button type="submit" id="wa-save-btn" class="btn-minimal">Verify &amp; Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Interactive Student Setup Guide Modal -->
+  <div id="guide-modal" class="admin-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="guide-title">
+    <div class="admin-dialog admin-dialog--wide">
+      <div class="admin-head">
+        <div>
+          <h2 id="guide-title">How to Setup &amp; Use</h2>
+          <p class="muted">Get notified every 2 minutes when ICAI launches a batch or seats reopen.</p>
+        </div>
+        <button type="button" id="guide-close-btn" class="split-close-btn" aria-label="Close"></button>
+      </div>
+
+      <div class="guide-grid">
+        <div class="guide-card">
+          <h3>1. Currently Monitoring (Track Batch Seats)</h3>
+          <p>
+            Select <strong>Region → City → Course</strong> in <em>Find &amp; Watch</em>, then click
+            <strong>Monitor</strong> on any batch row. You’ll see Start/End dates &amp; timings cleanly
+            and get instant alerts when seats change or reopen (<code>0 → &gt;0</code>).
+          </p>
+        </div>
+
+        <div class="guide-card">
+          <h3>2. Monitoring Batches in City (New Launches)</h3>
+          <p>
+            Select your <strong>Region → City → Course</strong> (or <em>All Courses</em>) and click
+            <strong>+ Monitor City</strong>. Whenever ICAI releases a brand-new batch there, we alert you immediately.
+          </p>
+        </div>
+
+        <div class="guide-card">
+          <h3>3. Turn On Telegram &amp; WhatsApp Alerts</h3>
+          <p>
+            <strong>Telegram (Instant):</strong> Tap <strong>Get Telegram Alerts ↗</strong>, join our
+            alerts channel, and press <strong>Start</strong>. You can also use <code>/watch</code> &amp;
+            <code>/list</code> directly inside Telegram.<br />
+            <strong>WhatsApp (CallMeBot):</strong> Tap <strong>WhatsApp Alerts</strong>, message CallMeBot once,
+            and save your API key here.
+          </p>
+        </div>
+
+        <div class="guide-card">
+          <h3>4. Sync Across Phone &amp; Laptop</h3>
+          <p>
+            Open <strong>Profile / Sync</strong> to set a quick username &amp; passcode so the exact same
+            monitored batches, cities, Telegram &amp; WhatsApp alerts follow you across every device.
+          </p>
+        </div>
+      </div>
+
+      <div class="admin-actions">
+        <button type="button" id="guide-open-wa-btn" class="btn btn-ghost btn-sm">Setup WhatsApp</button>
+        <button type="button" id="guide-open-profile-btn" class="btn btn-ghost btn-sm">Profile / Sync</button>
+        <button type="button" id="guide-done-btn" class="btn-minimal">Got It</button>
       </div>
     </div>
   </div>

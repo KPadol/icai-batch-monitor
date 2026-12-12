@@ -10,8 +10,11 @@ import { generateVapidKeys } from '../src/vapid.js';
 import {
   formatAlertContent,
   formatBatchDetailsLines,
+  formatWhatsappText,
   isChannelMemberStatus,
   matchesSubscriberScope,
+  normalizeWhatsappPhone,
+  sendCallMeBotWhatsapp,
   shortHash8,
 } from '../src/notify.js';
 import {
@@ -259,4 +262,37 @@ test('generateVapidKeys works with @block65/webcrypto-web-push buildPushPayload'
   assert.ok(req.headers.authorization.startsWith('vapid t='));
   assert.equal(req.headers['content-encoding'], 'aes128gcm');
   assert.ok(req.body.byteLength > 0);
+});
+
+test('normalizeWhatsappPhone, formatWhatsappText, and sendCallMeBotWhatsapp work cleanly', async () => {
+  assert.deepEqual(normalizeWhatsappPhone('+91 98765-43210'), { ok: true, phone: '919876543210' });
+  assert.equal(normalizeWhatsappPhone('123').ok, false);
+
+  const msg = formatWhatsappText({
+    eventType: 'SEAT_REOPENED',
+    batchNo: 'B_MUM_196',
+    pouName: 'MUMBAI',
+    courseName: 'MCS',
+    prevSeats: 0,
+    newSeats: 2,
+    fromDate: '04/01/2027',
+    toDate: '22/01/2027',
+    batchTime: '8-0-AM to 2-0-PM',
+    openFor: 'General',
+  });
+  assert.match(msg, /\*Batch:\* B_MUM_196/);
+  assert.match(msg, /\*Dates:\* 04\/01\/2027 – 22\/01\/2027/);
+  assert.match(msg, /\*Timing:\* 8-0-AM to 2-0-PM/);
+
+  const okRes = await sendCallMeBotWhatsapp('919876543210', '123456', 'Hello', async (u) => {
+    assert.match(u, /api\.callmebot\.com\/whatsapp\.php\?phone=919876543210/);
+    return new Response('<p>Message queued. Congratulations!</p>', { status: 200 });
+  });
+  assert.equal(okRes.ok, true);
+
+  const errRes = await sendCallMeBotWhatsapp('919876543210', 'bad', 'Hello', async () => {
+    return new Response('<p>APIKey is invalid</p>', { status: 200 });
+  });
+  assert.equal(errRes.ok, false);
+  assert.match(errRes.error, /invalid/i);
 });

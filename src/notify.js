@@ -88,7 +88,76 @@ export function formatAlertContent(event) {
     `🔗 <a href="${ICAI_URL}">Open ICAI Registration</a>`,
   ].join('\n');
 
-  return { pushPayload, telegramHtml, title, body };
+  const whatsappText = formatWhatsappText(event, emoji, title);
+
+  return { pushPayload, telegramHtml, whatsappText, title, body };
+}
+
+export function normalizeWhatsappPhone(raw) {
+  const digits = String(raw || '').replace(/[^\d]/g, '').replace(/^00/, '');
+  if (digits.length < 10 || digits.length > 15) {
+    return {
+      ok: false,
+      error: 'Enter your full WhatsApp number with country code (e.g. 919876543210).',
+    };
+  }
+  return { ok: true, phone: digits };
+}
+
+export function formatWhatsappText(event, emoji = '🔔', title = '') {
+  const seats = Number(event.newSeats ?? 0);
+  const prev = event.prevSeats !== null && event.prevSeats !== undefined ? Number(event.prevSeats) : null;
+  const city = event.pouName || 'ICAI Center';
+  const course = event.courseName || 'ICITSS / AICITSS';
+  const seatsLabel = prev !== null ? `${prev} → ${seats} seats` : `${seats} seats`;
+  const heading = title || `Batch Update — ${city}`;
+  const dates = event.fromDate
+    ? `${event.fromDate}${event.toDate ? ` – ${event.toDate}` : ''}`
+    : '';
+
+  const lines = [
+    `${emoji} *${heading}*`,
+    '',
+    `*Batch:* ${event.batchNo || '-'}`,
+    `*Seats:* ${seatsLabel}`,
+    `*City:* ${city}`,
+    `*Course:* ${course}`,
+  ];
+  if (event.batchTime) lines.push(`*Timing:* ${event.batchTime}`);
+  if (dates) lines.push(`*Dates:* ${dates}`);
+  if (event.openFor) lines.push(`*Open For:* ${event.openFor}`);
+  lines.push('', `Register: ${ICAI_URL}`);
+  return lines.join('\n');
+}
+
+export async function sendCallMeBotWhatsapp(phone, apiKey, text, fetchImpl = fetch) {
+  if (!phone || !apiKey || !text) {
+    return { ok: false, error: 'Missing WhatsApp phone or CallMeBot API key' };
+  }
+  const url =
+    `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(phone)}` +
+    `&text=${encodeURIComponent(text)}` +
+    `&apikey=${encodeURIComponent(apiKey)}`;
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetchImpl(url, { signal: ctrl.signal });
+    const rawText = await res.text().catch(() => '');
+    const cleanText = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!res.ok || /\b(error|invalid|not allowed|failed|wrong|banned|blocked|apikey is missing)\b/i.test(cleanText)) {
+      return {
+        ok: false,
+        status: res.status,
+        error: cleanText.slice(0, 180) || `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, status: res.status };
+  } catch (err) {
+    return { ok: false, status: 0, error: err?.message || String(err) };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function matchesSubscriberScope(scope, event, subscriberProfileId = '') {

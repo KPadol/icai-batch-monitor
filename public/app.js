@@ -51,6 +51,22 @@ const els = {
   alertBarDesc: document.getElementById('alert-bar-desc'),
   tgDmBtn: document.getElementById('tg-dm-btn'),
   tgDmLabel: document.getElementById('tg-dm-label'),
+  waBtn: document.getElementById('wa-btn'),
+  waModal: document.getElementById('wa-modal'),
+  waCloseBtn: document.getElementById('wa-close-btn'),
+  waLinkedBox: document.getElementById('wa-linked-box'),
+  waPhoneDisplay: document.getElementById('wa-phone-display'),
+  waRemoveBtn: document.getElementById('wa-remove-btn'),
+  waForm: document.getElementById('wa-form'),
+  waPhoneInput: document.getElementById('wa-phone-input'),
+  waApiKeyInput: document.getElementById('wa-apikey-input'),
+  waSaveBtn: document.getElementById('wa-save-btn'),
+  guideBtn: document.getElementById('guide-btn'),
+  guideModal: document.getElementById('guide-modal'),
+  guideCloseBtn: document.getElementById('guide-close-btn'),
+  guideOpenWaBtn: document.getElementById('guide-open-wa-btn'),
+  guideOpenProfileBtn: document.getElementById('guide-open-profile-btn'),
+  guideDoneBtn: document.getElementById('guide-done-btn'),
   regionSelect: document.getElementById('region-select'),
   pouSelect: document.getElementById('pou-select'),
   courseSelect: document.getElementById('course-select'),
@@ -132,7 +148,7 @@ function formatPlainAlert(a) {
 
 function renderDashboard(data) {
   state.dashboard = data;
-  const { stats, pins, watches, alerts, telegram } = data;
+  const { stats, pins, watches, alerts, telegram, whatsapp = {} } = data;
 
   els.countPins.textContent = pins.length;
   els.countWatches.textContent = watches.length;
@@ -156,16 +172,30 @@ function renderDashboard(data) {
     ? `Checked ${new Date(stats.lastPollAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
     : 'ICITSS · AICITSS';
 
+  const waLinked = Boolean(whatsapp.linked);
+  els.waBtn.textContent = waLinked ? 'WhatsApp ✓' : 'WhatsApp Alerts';
+  els.waBtn.classList.toggle('btn-pin-active', waLinked);
+  els.waLinkedBox.hidden = !waLinked;
+  els.waPhoneDisplay.textContent = whatsapp.phoneMasked || '';
+
+  const tgLinked = Boolean(telegram.linkedToProfile);
   if (telegram.configured && telegram.botUsername) {
     els.tgDmBtn.hidden = false;
     els.tgDmBtn.href = `https://t.me/${encodeURIComponent(telegram.botUsername)}?start=${encodeURIComponent(state.profileId)}`;
-    els.tgDmBtn.classList.toggle('is-active', Boolean(telegram.linkedToProfile));
-    els.tgDmLabel.textContent = telegram.linkedToProfile ? 'Telegram Linked ✓' : 'Get Telegram Alerts ↗';
-    els.alertBarDesc.textContent = telegram.linkedToProfile
-      ? 'Telegram bot linked — alerts will arrive for your monitored batches & cities.'
-      : 'Receive instant batch launch & seat alerts on Telegram.';
+    els.tgDmBtn.classList.toggle('is-active', tgLinked);
+    els.tgDmLabel.textContent = tgLinked ? 'Telegram Linked ✓' : 'Get Telegram Alerts ↗';
   } else {
     els.tgDmBtn.hidden = true;
+  }
+
+  if (tgLinked && waLinked) {
+    els.alertBarDesc.textContent = 'Telegram & WhatsApp linked — alerts active for your monitored batches & cities.';
+  } else if (tgLinked) {
+    els.alertBarDesc.textContent = 'Telegram linked — alerts will arrive for your monitored batches & cities.';
+  } else if (waLinked) {
+    els.alertBarDesc.textContent = 'WhatsApp linked — alerts will arrive for your monitored batches & cities.';
+  } else {
+    els.alertBarDesc.textContent = 'Receive instant batch launch & seat alerts on Telegram & WhatsApp.';
   }
 
   if (telegram.defaultChatId && !els.tgDefaultChatInput.value) {
@@ -564,6 +594,76 @@ async function init() {
     } catch (err) {
       showToast(err.message, true);
     }
+  });
+
+  // WhatsApp & Guide Modal Handlers
+  els.waBtn.addEventListener('click', () => {
+    els.waModal.hidden = false;
+  });
+
+  els.waCloseBtn.addEventListener('click', () => {
+    els.waModal.hidden = true;
+  });
+
+  els.waModal.addEventListener('click', (e) => {
+    if (e.target === els.waModal) els.waModal.hidden = true;
+  });
+
+  els.waForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.waSaveBtn.disabled = true;
+    els.waSaveBtn.textContent = 'Verifying…';
+    try {
+      const res = await api('/api/whatsapp/save', {
+        method: 'POST',
+        body: JSON.stringify({
+          phone: els.waPhoneInput.value.trim(),
+          apiKey: els.waApiKeyInput.value.trim(),
+        }),
+      });
+      els.waApiKeyInput.value = '';
+      await refreshDashboard();
+      showToast(`WhatsApp connected (${res.phoneMasked})!`);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      els.waSaveBtn.disabled = false;
+      els.waSaveBtn.textContent = 'Verify & Save';
+    }
+  });
+
+  els.waRemoveBtn.addEventListener('click', async () => {
+    try {
+      await api('/api/whatsapp', { method: 'DELETE' });
+      await refreshDashboard();
+      showToast('WhatsApp alerts disconnected.');
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  els.guideBtn.addEventListener('click', () => {
+    els.guideModal.hidden = false;
+  });
+
+  [els.guideCloseBtn, els.guideDoneBtn].forEach((btn) => {
+    btn.addEventListener('click', () => {
+      els.guideModal.hidden = true;
+    });
+  });
+
+  els.guideModal.addEventListener('click', (e) => {
+    if (e.target === els.guideModal) els.guideModal.hidden = true;
+  });
+
+  els.guideOpenWaBtn.addEventListener('click', () => {
+    els.guideModal.hidden = true;
+    els.waModal.hidden = false;
+  });
+
+  els.guideOpenProfileBtn.addEventListener('click', () => {
+    els.guideModal.hidden = true;
+    els.profileModal.hidden = false;
   });
 
   // Profile Modal Handlers

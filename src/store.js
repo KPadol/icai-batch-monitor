@@ -97,6 +97,16 @@ export class MonitorStore extends DurableObject {
         created_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS whatsapp_subscribers (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL UNIQUE,
+        phone TEXT NOT NULL,
+        api_key TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS alert_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         event_type TEXT NOT NULL,
@@ -373,6 +383,10 @@ export class MonitorStore extends DurableObject {
       .exec('SELECT chat_id FROM telegram_subscribers WHERE profile_id = ? AND active = 1 LIMIT 1', pid)
       .toArray()[0];
 
+    const waRow = this.sql
+      .exec('SELECT phone FROM whatsapp_subscribers WHERE profile_id = ? AND active = 1 LIMIT 1', pid)
+      .toArray()[0];
+
     const storedBotToken = this.getMeta('tg_bot_token');
     const storedBotUser = this.getMeta('tg_bot_username') || '';
     const storedDefaultChat = this.getMeta('tg_default_chat_id') || '';
@@ -404,6 +418,9 @@ export class MonitorStore extends DurableObject {
         channelMode,
         linkedToProfile: Boolean(tgLinkedRow),
       },
+      whatsapp: waRow
+        ? { linked: true, phoneMasked: `••••${String(waRow.phone).slice(-4)}` }
+        : { linked: false, phoneMasked: '' },
     };
   }
 
@@ -633,6 +650,40 @@ export class MonitorStore extends DurableObject {
     return this.sql
       .exec('SELECT * FROM telegram_subscribers WHERE chat_id = ? AND active = 1', String(chatId))
       .toArray()[0] || null;
+  }
+
+  saveWhatsappSubscriber({ profileId, phone, apiKey }) {
+    const pid = profileId || 'admin';
+    const nowIso = new Date().toISOString();
+    const id = crypto.randomUUID();
+    this.sql.exec(
+      `INSERT INTO whatsapp_subscribers (id, profile_id, phone, api_key, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)
+       ON CONFLICT(profile_id) DO UPDATE SET
+         phone = excluded.phone,
+         api_key = excluded.api_key,
+         active = 1,
+         updated_at = excluded.updated_at`,
+      id,
+      pid,
+      String(phone),
+      String(apiKey),
+      nowIso,
+      nowIso,
+    );
+    return { ok: true, profileId: pid, phoneMasked: `••••${String(phone).slice(-4)}` };
+  }
+
+  removeWhatsappSubscriber(profileId) {
+    const pid = profileId || 'admin';
+    this.sql.exec('DELETE FROM whatsapp_subscribers WHERE profile_id = ?', pid);
+    return { ok: true };
+  }
+
+  getWhatsappSubscribers() {
+    return this.sql
+      .exec('SELECT * FROM whatsapp_subscribers WHERE active = 1')
+      .toArray();
   }
 
   getTelegramSubscribersByProfile(profileId) {
