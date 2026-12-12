@@ -1,0 +1,12 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "icai-batch-monitor",
+  "compatibility_date": "2026-12-01",
+  "pages_build_output_dir": "../public",
+  "services": [
+    {
+      "binding": "MONITOR_WORKER",
+      "service": "icai-batch-monitor"
+    }
+  ]
+}

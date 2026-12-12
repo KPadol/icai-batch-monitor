@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnp/
+
+# Build & Wrangler local state
+.wrangler/
+pages/.wrangler/
+dist/
+build/
+coverage/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.dev.vars
+*.pem
+*.key
+*.p12
+
+# Local Obsidian / Agent notes (kept local only)
+PROJECT_BRAIN.md
+CLAUDE.md
+AGENTS.md
+.scratchpad*
+*.local.*
+
+# OS & editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# Logs & temp
+*.log
+tmp/
+.cache/

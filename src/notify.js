@@ -1,0 +1,314 @@
+import { buildPushPayload } from '@block65/webcrypto-web-push';
+import { ICAI_URL } from './icai.js';
+
+export function escapeTgHtml(s = '') {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function formatBatchDetailsLines(b) {
+  const batchNo = b.batchNo || b.batch_no || '-';
+  const city = b.pouName || b.pou_name || '-';
+  const course = b.courseName || b.course_name || '-';
+  const seats = b.seatsLabel !== undefined
+    ? b.seatsLabel
+    : `${b.availableSeats ?? b.last_seats ?? 0} seats`;
+  const from = b.fromDate || b.from_date || '';
+  const to = b.toDate || b.to_date || '';
+  const time = b.batchTime || b.batch_time || '';
+  const openFor = b.openFor || b.open_for || '';
+
+  const lines = [
+    `<b>Batch:</b> <code>${escapeTgHtml(batchNo)}</code>`,
+    `<b>Seats:</b> <b>${escapeTgHtml(seats)}</b>`,
+    `<b>City:</b> ${escapeTgHtml(city)}`,
+    `<b>Course:</b> ${escapeTgHtml(course)}`,
+  ];
+  if (time) lines.push(`<b>Timing:</b> ${escapeTgHtml(time)}`);
+  if (from || to) lines.push(`<b>Dates:</b> ${escapeTgHtml(from)}${to ? ` → ${escapeTgHtml(to)}` : ''}`);
+  if (openFor) lines.push(`<b>Open For:</b> ${escapeTgHtml(openFor)}`);
+  return lines.join('\n');
+}
+
+export function formatAlertContent(event) {
+  const seats = Number(event.newSeats ?? 0);
+  const prev = event.prevSeats !== null && event.prevSeats !== undefined ? Number(event.prevSeats) : null;
+  const city = event.pouName || 'ICAI Center';
+  const course = event.courseName || 'ICITSS / AICITSS';
+
+  let title;
+  let body;
+  let emoji;
+
+  if (event.eventType === 'NEW_BATCH') {
+    emoji = '🆕';
+    title = `New Batch Opened — ${city}`;
+    body = `${event.batchNo} • ${course} • ${seats} seats (${event.fromDate} to ${event.toDate}, ${event.batchTime})`;
+  } else if (event.eventType === 'SEAT_REOPENED') {
+    emoji = '🚨';
+    title = `Seats Reopened (${seats} left) — ${city}`;
+    body = `${event.batchNo} went 0 → ${seats} seats! ${course} (${event.fromDate})`;
+  } else if (event.eventType === 'BATCH_FULL') {
+    emoji = '🔒';
+    title = `Batch Full (0 seats) — ${city}`;
+    body = `${event.batchNo} (${course}) now has 0 seats.`;
+  } else {
+    emoji = '📊';
+    title = `Seats Updated (${prev} → ${seats}) — ${city}`;
+    body = `${event.batchNo} (${course}) now has ${seats} available seats.`;
+  }
+
+  const pushPayload = {
+    title,
+    body,
+    tag: `icai-${event.batchNo}`,
+    url: ICAI_URL,
+    eventType: event.eventType,
+    batchNo: event.batchNo,
+    pouName: city,
+    availableSeats: seats,
+    timestamp: event.createdAt,
+  };
+
+  const seatsLabel = prev !== null ? `${prev} → ${seats} seats` : `${seats} seats`;
+  const detailLines = formatBatchDetailsLines({
+    ...event,
+    pouName: city,
+    courseName: course,
+    seatsLabel,
+  });
+
+  const telegramHtml = [
+    `${emoji} <b>${escapeTgHtml(title)}</b>`,
+    '',
+    detailLines,
+    '',
+    `🔗 <a href="${ICAI_URL}">Open ICAI Registration</a>`,
+  ].join('\n');
+
+  return { pushPayload, telegramHtml, title, body };
+}
+
+export function matchesSubscriberScope(scope, event, subscriberProfileId = '') {
+  if (scope?.mode === 'all') return true;
+  if (
+    subscriberProfileId &&
+    Array.isArray(event.matchedProfileIds) &&
+    event.matchedProfileIds.includes(subscriberProfileId)
+  ) {
+    return true;
+  }
+  if (!scope || scope.mode === 'profile') return false;
+  if (Array.isArray(scope.batchNos) && scope.batchNos.includes(event.batchNo)) {
+    return true;
+  }
+  const exactKey = `${event.regionId}:${event.pouId}:${event.courseId}`;
+  const allCourseKey = `${event.regionId}:${event.pouId}:ALL`;
+  if (Array.isArray(scope.cityKeys)) {
+    return scope.cityKeys.includes(exactKey) || scope.cityKeys.includes(allCourseKey);
+  }
+  return false;
+}
+
+export async function sendWebPushAlert(sub, pushPayload, vapidKeys) {
+  try {
+    const subscription = {
+      endpoint: sub.endpoint,
+      expirationTime: null,
+      keys: {
+        p256dh: sub.p256dh,
+        auth: sub.auth,
+      },
+    };
+
+    const req = await buildPushPayload(
+      {
+        data: JSON.stringify(pushPayload),
+        options: {
+          ttl: 3600,
+          urgency: 'high',
+          topic: pushPayload.tag?.slice(0, 32),
+        },
+      },
+      subscription,
+      vapidKeys,
+    );
+
+    const res = await fetch(sub.endpoint, {
+      method: req.method,
+      headers: req.headers,
+      body: req.body,
+    });
+
+    return {
+      ok: res.ok,
+      status: res.status,
+      expired: res.status === 404 || res.status === 410,
+      error: res.ok ? null : await res.text().catch(() => `HTTP ${res.status}`),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      expired: false,
+      error: err?.message || String(err),
+    };
+  }
+}
+
+export function isChannelMemberStatus(status, isMemberFlag) {
+  if (status === 'creator' || status === 'administrator' || status === 'member') {
+    return true;
+  }
+  if (status === 'restricted' && isMemberFlag === true) {
+    return true;
+  }
+  return false;
+}
+
+export async function checkChannelMembership(botToken, channelId, userId) {
+  if (!botToken || !channelId || !userId) {
+    return { joined: true, skipped: true };
+  }
+  try {
+    const url = `https://api.telegram.org/bot${botToken}/getChatMember?chat_id=${encodeURIComponent(channelId)}&user_id=${encodeURIComponent(userId)}`;
+    const res = await fetch(url);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const desc = String(data.description || '');
+      // If user simply hasn't joined or was removed
+      if (/user not found|PARTICIPANT_ID_INVALID|USER_NOT_PARTICIPANT/i.test(desc)) {
+        return { joined: false, status: 'left' };
+      }
+      return { joined: false, error: desc || `HTTP ${res.status}` };
+    }
+    const status = data.result?.status;
+    return {
+      joined: isChannelMemberStatus(status, data.result?.is_member),
+      status,
+    };
+  } catch (err) {
+    return { joined: false, error: err?.message || String(err) };
+  }
+}
+
+export async function answerCallbackQuery(botToken, callbackQueryId, text = '', showAlert = false) {
+  if (!botToken || !callbackQueryId) return;
+  await fetch(`https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      callback_query_id: callbackQueryId,
+      text,
+      show_alert: showAlert,
+    }),
+  }).catch(() => {});
+}
+
+export async function sendTelegramMessage(botToken, chatId, htmlText, extra = {}) {
+  if (!botToken || !chatId) {
+    return { ok: false, error: 'Missing Telegram bot token or chat ID' };
+  }
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: htmlText,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        ...extra,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      ok: Boolean(res.ok && data.ok),
+      status: res.status,
+      messageId: data.result?.message_id || null,
+      error: data.description || (res.ok ? null : `HTTP ${res.status}`),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: err?.message || String(err),
+    };
+  }
+}
+
+export function shortHash8(str = '') {
+  let h = 0x811c9dc5;
+  const s = String(str);
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+export async function editTelegramMessage(botToken, chatId, messageId, htmlText, extra = {}) {
+  if (!botToken || !chatId || !messageId) {
+    return sendTelegramMessage(botToken, chatId, htmlText, extra);
+  }
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/editMessageText`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: messageId,
+        text: htmlText,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        ...extra,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) return { ok: true };
+    if (String(data.description || '').includes('message is not modified')) return { ok: true };
+    return sendTelegramMessage(botToken, chatId, htmlText, extra);
+  } catch {
+    return sendTelegramMessage(botToken, chatId, htmlText, extra);
+  }
+}
+
+export async function setTelegramCommands(botToken) {
+  if (!botToken) return;
+  await fetch(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      commands: [
+        { command: 'start', description: 'Open ICAI Batch Monitor menu' },
+        { command: 'watch', description: 'Browse Region / City / Course & monitor batches' },
+        { command: 'list', description: 'View or remove your watched cities & batches' },
+        { command: 'stop', description: 'Unsubscribe from personal bot alerts' },
+      ],
+    }),
+  }).catch(() => {});
+}
+
+export async function fetchTelegramBotInfo(botToken) {
+  const res = await fetch(`https://api.telegram.org/bot${botToken}/getMe`);
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.description || `Telegram getMe failed (HTTP ${res.status})`);
+  }
+  return data.result;
+}
+
+export async function setTelegramWebhook(botToken, webhookUrl) {
+  const res = await fetch(`https://api.telegram.org/bot${botToken}/setWebhook`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: webhookUrl }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.description || `Telegram setWebhook failed (HTTP ${res.status})`);
+  }
+  return data;
+}

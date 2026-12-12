@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & ideas
+    url: https://github.com/KPadol/icai-batch-monitor/discussions
+    about: Ask questions or share feature ideas in GitHub Discussions.
+  - name: Security report
+    url: https://github.com/KPadol/icai-batch-monitor/security/policy
+    about: Please report security vulnerabilities privately via SECURITY.md.

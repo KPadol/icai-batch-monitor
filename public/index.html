@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#09090b" />
+  <meta name="description" content="Auto-check ICAI ICITSS &amp; AICITSS batch launches and seat openings with instant Web Push PWA &amp; Telegram alerts." />
+  <link rel="canonical" href="https://icai-batch-monitor.pages.dev/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="ICAI Batch Monitor — Live Seat &amp; Batch Alerts" />
+  <meta property="og:description" content="Get instant Web Push PWA and Telegram alerts when new ICAI batches open or cancelled seats free up." />
+  <meta property="og:url" content="https://icai-batch-monitor.pages.dev/" />
+  <meta property="og:image" content="https://icai-batch-monitor.pages.dev/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="ICAI Batch Monitor" />
+  <meta name="twitter:description" content="Live ICITSS &amp; AICITSS batch launch and seat reopening alerts for CA students." />
+  <meta name="twitter:image" content="https://icai-batch-monitor.pages.dev/social-preview.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Batch Monitor" />
+  <title>ICAI Batch Monitor</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Minimal Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icon.svg" alt="" class="brand-mark" width="32" height="32" />
+        <div class="brand-text">
+          <div class="brand-row">
+            <h1>ICAI Batch Monitor</h1>
+            <span class="live-pill" id="live-pill">
+              <span class="live-dot" aria-hidden="true"></span>
+              <span id="live-pill-text">Live</span>
+            </span>
+          </div>
+          <p class="brand-sub" id="last-checked-line">Auto-checking ICITSS &amp; AICITSS batches</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="profile-btn" class="btn btn-ghost">Profile / Sync</button>
+        <button type="button" id="install-pwa-btn" class="btn btn-ghost" hidden>Install App</button>
+        <a
+          href="https://www.icaionlineregistration.org/launchbatchdetail.aspx"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-ghost sheen-btn"
+        >
+          <span>ICAI Portal <span class="sheen-shift" aria-hidden="true">↗</span></span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Crisp Student Alert Strip -->
+    <section class="alert-bar" aria-label="Notification controls">
+      <div class="alert-bar-copy">
+        <h2>Instant Batch &amp; Seat Alerts</h2>
+        <p id="alert-bar-desc">Get notified the moment a new batch opens or a seat becomes available.</p>
+        <p class="ios-hint" id="ios-hint" hidden>
+          On iPhone/iPad: tap <strong>Share → Add to Home Screen</strong> first, then turn on alerts inside the app.
+        </p>
+      </div>
+
+      <div class="alert-bar-controls">
+        <label class="min-switch" title="Turn phone notifications on or off">
+          <input type="checkbox" id="push-toggle" class="sr-only" aria-label="Turn on phone alerts" />
+          <span class="min-switch-track" aria-hidden="true"></span>
+        </label>
+
+        <button type="button" id="push-enable-btn" class="corner-cta">
+          Turn On Phone Alerts
+        </button>
+
+        <button type="button" id="push-test-btn" class="btn btn-ghost" hidden>
+          Test Alert
+        </button>
+
+        <a
+          id="tg-dm-btn"
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-tg sheen-btn"
+          hidden
+        >
+          <span id="tg-dm-label">Get My Telegram Alerts <span class="sheen-shift" aria-hidden="true">↗</span></span>
+        </a>
+
+        <a
+          id="tg-channel-btn"
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-ghost sheen-btn"
+          hidden
+        >
+          <span>Channel <span class="sheen-shift" aria-hidden="true">↗</span></span>
+        </a>
+      </div>
+    </section>
+
+    <!-- Main 2-Column Sharp Workspace -->
+    <main class="workspace">
+      <!-- Left: Batch Finder & City Watch -->
+      <section class="panel" aria-label="Find and watch batches">
+        <div class="panel-head">
+          <div>
+            <h2>Find &amp; Watch Batches</h2>
+            <p class="muted">Pick your city and course to track new batches or pin specific batches for seat alerts.</p>
+          </div>
+          <button type="button" id="refresh-batches-btn" class="btn btn-ghost btn-sm" disabled title="Refresh latest seats">
+            Refresh
+          </button>
+        </div>
+
+        <form id="explorer-form" class="filter-bar">
+          <label class="field">
+            <span>Region</span>
+            <select id="region-select" required>
+              <option value="">Select region…</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>City</span>
+            <select id="pou-select" required disabled>
+              <option value="">Select region first…</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Course</span>
+            <select id="course-select" required>
+              <option value="ALL">All Courses</option>
+            </select>
+          </label>
+
+          <div class="filter-cta">
+            <button type="button" id="watch-city-btn" class="btn-minimal" disabled>
+              + Watch This City
+            </button>
+          </div>
+        </form>
+
+        <div class="status-line">
+          <span id="explorer-meta">Choose a Region and City to view batches.</span>
+          <span id="explorer-loader" class="loading-inline" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            Checking latest batches…
+          </span>
+        </div>
+
+        <!-- Adapted from HyperUI Application Tables 2-dark.html -->
+        <div role="region" aria-label="Available ICAI batches" tabindex="0" class="table-wrap">
+          <table class="batch-table">
+            <thead>
+              <tr>
+                <th>Batch</th>
+                <th>Seats</th>
+                <th>Schedule</th>
+                <th>Open For</th>
+                <th class="th-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="batches-tbody">
+              <tr>
+                <td colspan="5" class="empty-cell">
+                  Select a Region and City above to see live batches.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Right: Tabbed Watchlist & Activity (Adapted from HyperUI Tabs 2-dark.html) -->
+      <aside class="panel panel-side" aria-label="Your monitored batches and updates">
+        <div class="tabs-bar">
+          <div role="tablist" aria-label="Watchlist views" class="tablist">
+            <button
+              type="button"
+              role="tab"
+              id="tab-pins"
+              aria-controls="panel-pins"
+              aria-selected="true"
+              tabindex="0"
+              class="tab-btn"
+            >
+              To Monitor Batch
+              <span class="tab-count" id="count-pins">0</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              id="tab-cities"
+              aria-controls="panel-cities"
+              aria-selected="false"
+              tabindex="-1"
+              class="tab-btn"
+            >
+              Watched Cities
+              <span class="tab-count" id="count-watches">0</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              id="tab-activity"
+              aria-controls="panel-activity"
+              aria-selected="false"
+              tabindex="-1"
+              class="tab-btn"
+            >
+              Updates
+              <span class="tab-count" id="count-alerts">0</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab 1: To Monitor Batch -->
+        <div role="tabpanel" id="panel-pins" aria-labelledby="tab-pins" tabindex="0" class="tab-panel">
+          <p class="panel-note">Alert when seats reopen or change in any pinned batch.</p>
+          <ul id="pins-list" class="clean-list">
+            <li class="empty-item">No batches pinned yet. Click <strong>Monitor</strong> on any batch.</li>
+          </ul>
+        </div>
+
+        <!-- Tab 2: Watched Cities -->
+        <div role="tabpanel" id="panel-cities" aria-labelledby="tab-cities" tabindex="0" class="tab-panel" hidden>
+          <p class="panel-note">Alert whenever a brand-new batch opens in these cities.</p>
+          <ul id="watches-list" class="clean-list">
+            <li class="empty-item">No cities watched yet. Pick a city and click <strong>+ Watch This City</strong>.</li>
+          </ul>
+        </div>
+
+        <!-- Tab 3: Recent Updates -->
+        <div role="tabpanel" id="panel-activity" aria-labelledby="tab-activity" tabindex="0" class="tab-panel" hidden>
+          <div class="panel-note-row">
+            <span class="panel-note">Recent batch &amp; seat changes</span>
+            <label class="chime-toggle">
+              <input type="checkbox" id="sound-chime-toggle" />
+              <span>Sound</span>
+            </label>
+          </div>
+          <ul id="alerts-list" class="clean-list">
+            <li class="empty-item">No changes detected yet.</li>
+          </ul>
+        </div>
+
+        <div class="side-footer">
+          <div class="scope-row">
+            <span>Use the same list on another device</span>
+            <button type="button" id="copy-sync-btn" class="btn btn-ghost btn-sm">Copy Sync Link</button>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Student Profile / Multi-Device Sync Modal -->
+  <div id="profile-modal" class="admin-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+    <div class="admin-dialog">
+      <div class="admin-head">
+        <div>
+          <h2 id="profile-modal-title">Student Profile &amp; Sync</h2>
+          <p class="muted" id="profile-modal-sub">Access your monitored batches &amp; alerts on any phone or laptop.</p>
+        </div>
+        <button type="button" id="profile-close-btn" class="split-close-btn" aria-label="Close"></button>
+      </div>
+
+      <!-- Signed-in view -->
+      <div id="profile-signed-in-box" class="admin-form" hidden>
+        <div class="clean-item">
+          <div class="clean-item-main">
+            <span class="clean-item-title" id="profile-handle-display">@student</span>
+            <span class="sub-line" id="profile-name-display">Synced across your devices</span>
+          </div>
+          <span class="seat-badge seat-badge--open">Synced</span>
+        </div>
+        <div class="admin-actions">
+          <button type="button" id="profile-copy-link-btn" class="btn-minimal">Copy Sync Link</button>
+          <button type="button" id="profile-signout-btn" class="btn btn-ghost">Sign Out</button>
+        </div>
+      </div>
+
+      <!-- Guest Sign-In / Create Profile tabs -->
+      <div id="profile-auth-box" class="admin-form">
+        <div class="tabs-bar">
+          <div role="tablist" aria-label="Profile options" class="tablist">
+            <button type="button" role="tab" id="ptab-login" aria-controls="profile-login-form" aria-selected="true" tabindex="0" class="tab-btn">
+              Sign In
+            </button>
+            <button type="button" role="tab" id="ptab-register" aria-controls="profile-register-form" aria-selected="false" tabindex="-1" class="tab-btn">
+              Create Profile
+            </button>
+          </div>
+        </div>
+
+        <form id="profile-login-form" role="tabpanel" aria-labelledby="ptab-login" class="admin-form">
+          <label class="field">
+            <span>Username</span>
+            <input type="text" id="login-handle-input" placeholder="e.g. kartik" autocomplete="username" required />
+          </label>
+          <label class="field">
+            <span>Passcode</span>
+            <input type="password" id="login-pin-input" placeholder="4+ characters" autocomplete="current-password" required />
+          </label>
+          <div class="admin-actions">
+            <button type="submit" id="login-submit-btn" class="btn-minimal">Sign In &amp; Sync</button>
+          </div>
+        </form>
+
+        <form id="profile-register-form" role="tabpanel" aria-labelledby="ptab-register" class="admin-form" hidden>
+          <label class="field">
+            <span>Choose a Username</span>
+            <input type="text" id="reg-handle-input" placeholder="e.g. kartik (3–24 chars)" autocomplete="username" required />
+          </label>
+          <label class="field">
+            <span>Display Name (optional)</span>
+            <input type="text" id="reg-name-input" placeholder="e.g. Kartik P." autocomplete="name" />
+          </label>
+          <label class="field">
+            <span>Passcode (4+ chars)</span>
+            <input type="password" id="reg-pin-input" placeholder="Enter a passcode…" autocomplete="new-password" required />
+          </label>
+          <div class="admin-actions">
+            <button type="submit" id="reg-submit-btn" class="btn-minimal">Save My Profile</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden Owner Admin Modal (only visible via #admin) -->
+  <div id="admin-modal" class="admin-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="admin-title">
+    <div class="admin-dialog">
+      <div class="admin-head">
+        <div>
+          <h2 id="admin-title">Owner Access</h2>
+          <p class="muted" id="admin-subtitle">Enter your admin password to continue.</p>
+        </div>
+        <!-- Adapted from freefrontend-archive: 2023-pure-css-close-button -->
+        <button type="button" id="admin-close-btn" class="split-close-btn" aria-label="Close"></button>
+      </div>
+
+      <!-- Step 1: Password Gate Only -->
+      <form id="admin-login-form" class="admin-form">
+        <label class="field">
+          <span>Admin Password</span>
+          <input type="password" id="admin-key-input" placeholder="Enter admin password…" autocomplete="current-password" required />
+        </label>
+        <div class="admin-actions">
+          <button type="submit" id="admin-unlock-btn" class="btn-minimal">Unlock</button>
+        </div>
+      </form>
+
+      <!-- Step 2: Unlocked Owner Controls -->
+      <form id="tg-config-form" class="admin-form" hidden>
+        <label class="field">
+          <span>Telegram Bot Token</span>
+          <input type="password" id="tg-token-input" placeholder="123456:ABC-DEF..." autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>Channel ID or @username</span>
+          <input type="text" id="tg-default-chat-input" placeholder="@icaibatchalerts or -100..." />
+        </label>
+        <label class="field">
+          <span>Channel Invite Link (if private channel)</span>
+          <input type="text" id="tg-channel-url-input" placeholder="https://t.me/+..." />
+        </label>
+        <label class="field">
+          <span>Channel Posts</span>
+          <select id="tg-channel-mode-select">
+            <option value="all">All students' watches &amp; batches</option>
+            <option value="admin">Only Admin-curated watches</option>
+          </select>
+        </label>
+        <div class="admin-actions">
+          <button type="submit" class="btn-minimal">Save Bot</button>
+          <button type="button" id="tg-test-btn" class="btn btn-ghost">Test Telegram</button>
+          <button type="button" id="tg-post-welcome-btn" class="btn btn-ghost">Post Guide to Channel</button>
+          <button type="button" id="poll-now-btn" class="btn btn-ghost">Run Poll Now</button>
+          <button type="button" id="admin-lock-btn" class="btn btn-ghost">Lock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

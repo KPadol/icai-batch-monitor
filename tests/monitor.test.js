@@ -1,0 +1,262 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  extractHiddenField,
+  extractSelectOptions,
+  parseGridViewBatches,
+} from '../src/icai.js';
+import { detectBatchEvents } from '../src/diff.js';
+import { generateVapidKeys } from '../src/vapid.js';
+import {
+  formatAlertContent,
+  formatBatchDetailsLines,
+  isChannelMemberStatus,
+  matchesSubscriberScope,
+  shortHash8,
+} from '../src/notify.js';
+import {
+  normalizeHandle,
+  hashPasscode,
+  verifyPasscode,
+} from '../src/auth.js';
+import { buildPushPayload } from '@block65/webcrypto-web-push';
+
+const SAMPLE_HTML = `
+<input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="abc+123==" />
+<input type="hidden" value="ev+456==" name="__EVENTVALIDATION" id="__EVENTVALIDATION" />
+<select name="ddlPou" id="ddlPou">
+  <option value="Select">Select</option>
+  <option value="255">MUMBAI</option>
+  <option value="256">PUNE</option>
+</select>
+<table id="GridView1">
+  <tr class="gridRow">
+    <td><span id="GridView1_lblBatchHeaderId_0">AdvICITSSMCS__MUMBAI_196</span></td>
+    <td><span id="GridView1_lblPublishSize_0">0</span></td>
+    <td><span id="GridView1_lblFromDate_0">04/01/2027</span></td>
+    <td><span id="GridView1_lblTodate_0">22/01/2027</span></td>
+    <td><span id="GridView1_lblBatchTiming_0">8-0-AM to 2-0-PM</span></td>
+    <td><span id="GridView1_lblCityName_0">MUMBAI</span></td>
+    <td><span id="GridView1_lblCourseName_0">Advanced (ICITSS) MCS Course</span></td>
+    <td><span id="GridView1_lblbatchStatus_0">General</span></td>
+  </tr>
+  <tr class="gridAltRow">
+    <td><span id="GridView1_lblBatchHeaderId_1">AdvICITSSMCS__MUMBAI_197</span></td>
+    <td><span id="GridView1_lblPublishSize_1">12</span></td>
+    <td><span id="GridView1_lblFromDate_1">06/01/2027</span></td>
+    <td><span id="GridView1_lblTodate_1">24/01/2027</span></td>
+    <td><span id="GridView1_lblBatchTiming_1">2-30-PM to 8-30-PM</span></td>
+    <td><span id="GridView1_lblCityName_1">MUMBAI</span></td>
+    <td><span id="GridView1_lblCourseName_1">Advanced (ICITSS) MCS Course</span></td>
+    <td><span id="GridView1_lblbatchStatus_1">General</span></td>
+  </tr>
+</table>
+`;
+
+test('isChannelMemberStatus enforces Telegram channel membership cleanly', () => {
+  assert.equal(isChannelMemberStatus('member'), true);
+  assert.equal(isChannelMemberStatus('administrator'), true);
+  assert.equal(isChannelMemberStatus('creator'), true);
+  assert.equal(isChannelMemberStatus('restricted', true), true);
+  assert.equal(isChannelMemberStatus('restricted', false), false);
+  assert.equal(isChannelMemberStatus('left'), false);
+  assert.equal(isChannelMemberStatus('kicked'), false);
+  assert.equal(shortHash8('AdvICITSSMCS__MUMBAI_196').length, 8);
+});
+
+test('normalizeHandle and passcode hashing verify cleanly', async () => {
+  assert.equal(normalizeHandle(' @Kartik.CA '), 'kartik.ca');
+  assert.equal(normalizeHandle('admin'), null);
+  assert.equal(normalizeHandle('ab'), null);
+
+  const h = await hashPasscode('mysecret99');
+  assert.equal(await verifyPasscode('mysecret99', h), true);
+  assert.equal(await verifyPasscode('wrongpass', h), false);
+});
+
+test('extractHiddenField parses regardless of attribute order', () => {
+  assert.equal(extractHiddenField(SAMPLE_HTML, '__VIEWSTATE'), 'abc+123==');
+  assert.equal(extractHiddenField(SAMPLE_HTML, '__EVENTVALIDATION'), 'ev+456==');
+});
+
+test('extractSelectOptions skips Select placeholder and returns POUs', () => {
+  const pous = extractSelectOptions(SAMPLE_HTML, 'ddlPou');
+  assert.deepEqual(pous, [
+    { id: '255', name: 'MUMBAI' },
+    { id: '256', name: 'PUNE' },
+  ]);
+});
+
+test('parseGridViewBatches extracts all columns cleanly', () => {
+  const rows = parseGridViewBatches(SAMPLE_HTML);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0], {
+    batchNo: 'AdvICITSSMCS__MUMBAI_196',
+    availableSeats: 0,
+    fromDate: '04/01/2027',
+    toDate: '22/01/2027',
+    batchTime: '8-0-AM to 2-0-PM',
+    pouName: 'MUMBAI',
+    courseName: 'Advanced (ICITSS) MCS Course',
+    openFor: 'General',
+  });
+  assert.equal(rows[1].availableSeats, 12);
+});
+
+test('parseGridViewBatches handles empty GridView gracefully', () => {
+  assert.deepEqual(parseGridViewBatches('<div id="upd_grid">No records found</div>'), []);
+});
+
+test('detectBatchEvents seeds unseeded city watch silently, then fires NEW_BATCH with matchedProfileIds', () => {
+  const snapshotsMap = new Map();
+  const watches = [
+    { id: 'stu_a::2:255:45', profile_id: 'stu_a', region_id: '2', pou_id: '255', course_id: '45', seeded: 0, active: 1 },
+    { id: 'stu_b::2:255:ALL', profile_id: 'stu_b', region_id: '2', pou_id: '255', course_id: 'ALL', seeded: 1, active: 1 },
+  ];
+
+  // First pass: stu_a unseeded, stu_b already seeded
+  const first = detectBatchEvents({
+    batchesByTarget: [{
+      regionId: '2',
+      pouId: '255',
+      courseId: '45',
+      courseName: 'Advanced (ICITSS) MCS Course',
+      batches: [{ batchNo: 'B1', availableSeats: 10, pouName: 'MUMBAI' }],
+    }],
+    cityWatches: watches,
+    batchPins: [],
+    snapshotsMap,
+    nowIso: '2026-12-13T00:00:00Z',
+  });
+
+  assert.equal(first.events.length, 1);
+  assert.deepEqual(first.events[0].matchedProfileIds, ['stu_b']);
+  assert.deepEqual(first.seededWatchIds, ['stu_a::2:255:45']);
+
+  // Mark stu_a seeded and introduce B2
+  watches[0].seeded = 1;
+  const second = detectBatchEvents({
+    batchesByTarget: [{
+      regionId: '2',
+      pouId: '255',
+      courseId: '45',
+      courseName: 'Advanced (ICITSS) MCS Course',
+      batches: [
+        { batchNo: 'B1', availableSeats: 10, pouName: 'MUMBAI' },
+        { batchNo: 'B2', availableSeats: 25, pouName: 'MUMBAI', fromDate: '10/01/2027', toDate: '28/01/2027', batchTime: '8 AM - 2 PM' },
+      ],
+    }],
+    cityWatches: watches,
+    batchPins: [],
+    snapshotsMap,
+    nowIso: '2026-12-13T00:02:00Z',
+  });
+
+  assert.equal(second.events.length, 1);
+  assert.equal(second.events[0].eventType, 'NEW_BATCH');
+  assert.equal(second.events[0].batchNo, 'B2');
+  assert.deepEqual(second.events[0].matchedProfileIds.sort(), ['stu_a', 'stu_b']);
+});
+
+test('detectBatchEvents detects SEAT_REOPENED, SEAT_CHANGE, and BATCH_FULL per profile pin', () => {
+  const snapshotsMap = new Map([
+    ['P1', { batch_no: 'P1', available_seats: 0 }],
+    ['P2', { batch_no: 'P2', available_seats: 8 }],
+    ['P3', { batch_no: 'P3', available_seats: 2 }],
+  ]);
+
+  const pins = [
+    { id: 'stu_a::P1', profile_id: 'stu_a', batch_no: 'P1', last_seats: 0, alert_on_reopen: 1, alert_on_any_change: 1, pou_name: 'MUMBAI', course_name: 'MCS' },
+    { id: 'stu_b::P2', profile_id: 'stu_b', batch_no: 'P2', last_seats: 8, alert_on_reopen: 1, alert_on_any_change: 1, pou_name: 'PUNE', course_name: 'AIT' },
+    { id: 'stu_c::P3', profile_id: 'stu_c', batch_no: 'P3', last_seats: 2, alert_on_reopen: 1, alert_on_any_change: 1, pou_name: 'MUMBAI', course_name: 'OC' },
+  ];
+
+  const res = detectBatchEvents({
+    batchesByTarget: [{
+      regionId: '2',
+      pouId: '255',
+      courseId: '45',
+      courseName: 'MCS',
+      batches: [
+        { batchNo: 'P1', availableSeats: 3, pouName: 'MUMBAI' },
+        { batchNo: 'P2', availableSeats: 4, pouName: 'PUNE' },
+        { batchNo: 'P3', availableSeats: 0, pouName: 'MUMBAI' },
+      ],
+    }],
+    cityWatches: [],
+    batchPins: pins,
+    snapshotsMap,
+    nowIso: '2026-12-13T00:04:00Z',
+  });
+
+  assert.deepEqual(
+    res.events.map((e) => [e.batchNo, e.eventType, e.prevSeats, e.newSeats, e.matchedProfileIds]),
+    [
+      ['P1', 'SEAT_REOPENED', 0, 3, ['stu_a']],
+      ['P2', 'SEAT_CHANGE', 8, 4, ['stu_b']],
+      ['P3', 'BATCH_FULL', 2, 0, ['stu_c']],
+    ],
+  );
+});
+
+test('matchesSubscriberScope routes strictly per profile_id unless mode=all', () => {
+  const ev = { regionId: '2', pouId: '255', courseId: '45', batchNo: 'B_196', matchedProfileIds: ['stu_a'] };
+  assert.equal(matchesSubscriberScope({ mode: 'all' }, ev, 'stu_b'), true);
+  assert.equal(matchesSubscriberScope({ mode: 'profile' }, ev, 'stu_a'), true);
+  assert.equal(matchesSubscriberScope({ mode: 'profile' }, ev, 'stu_b'), false);
+});
+
+test('generateVapidKeys works with @block65/webcrypto-web-push buildPushPayload', async () => {
+  const vapid = await generateVapidKeys();
+  assert.ok(vapid.publicKey.length > 80);
+  assert.ok(vapid.privateKey.length > 30);
+
+  // Create synthetic client P-256 subscription keys
+  const clientKp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const rawPub = new Uint8Array(await crypto.subtle.exportKey('raw', clientKp.publicKey));
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  const toB64Url = (u8) => Buffer.from(u8).toString('base64url');
+
+  const { pushPayload, telegramHtml } = formatAlertContent({
+    eventType: 'SEAT_REOPENED',
+    batchNo: 'AdvICITSSMCS__MUMBAI_196',
+    pouName: 'MUMBAI',
+    courseName: 'Advanced (ICITSS) MCS Course',
+    prevSeats: 0,
+    newSeats: 2,
+    fromDate: '04/01/2027',
+    toDate: '22/01/2027',
+    batchTime: '8-0-AM to 2-0-PM',
+    createdAt: '2026-12-13T00:05:00Z',
+  });
+  assert.match(telegramHtml, /Seats Reopened/);
+  assert.match(telegramHtml, /AdvICITSSMCS__MUMBAI_196/);
+  assert.match(telegramHtml, /0 → 2 seats/);
+  const lines = formatBatchDetailsLines({
+    batchNo: 'B1',
+    pouName: 'MUMBAI',
+    courseName: 'MCS',
+    availableSeats: 5,
+    batchTime: '8-0-AM to 2-0-PM',
+    fromDate: '04/01/2027',
+    toDate: '22/01/2027',
+    openFor: 'General',
+  });
+  assert.match(lines, /Timing:.*8-0-AM to 2-0-PM/);
+  assert.match(lines, /Dates:.*04\/01\/2027 → 22\/01\/2027/);
+
+  const req = await buildPushPayload(
+    { data: JSON.stringify(pushPayload), options: { ttl: 60, urgency: 'high' } },
+    {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/fake-test-endpoint',
+      expirationTime: null,
+      keys: { p256dh: toB64Url(rawPub), auth: toB64Url(auth) },
+    },
+    { ...vapid, subject: 'mailto:test@example.com' },
+  );
+
+  assert.equal(req.method.toUpperCase(), 'POST');
+  assert.ok(req.headers.authorization.startsWith('vapid t='));
+  assert.equal(req.headers['content-encoding'], 'aes128gcm');
+  assert.ok(req.body.byteLength > 0);
+});
