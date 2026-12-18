@@ -6,6 +6,12 @@ import {
   fetchBatchesForList,
 } from './icai.js';
 import {
+  SPOM_INDIA_STATES,
+  fetchSpomCities,
+  fetchSpomCentres,
+  fetchSpomCityAvailability,
+} from './spom.js';
+import {
   answerCallbackQuery,
   checkChannelMembership,
   editTelegramMessage,
@@ -91,18 +97,21 @@ export async function ensureTelegramProfile(store, chatId, userId, label, explic
 
 function buildMainMenu(summary, originUrl, profileId) {
   const syncUrl = `${originUrl}/?p=${encodeURIComponent(profileId)}`;
+  const spomCount = (summary.spomWatches || []).length;
   const text = [
-    '📡 <b>ICAI Batch Monitor</b>',
+    '📡 <b>ICAI Batch &amp; SPOM Monitor</b>',
     '',
-    `📌 <b>Currently Monitoring:</b> ${summary.pins.length} batch(es) <i>(seat change alerts)</i>`,
-    `🏙️ <b>Monitoring Batches in City:</b> ${summary.watches.length} city rule(s) <i>(new batch launch alerts)</i>`,
+    `📌 <b>Currently Monitoring:</b> ${summary.pins.length} batch(es) <i>(seat alerts)</i>`,
+    `🏙️ <b>Monitoring Batches in City:</b> ${summary.watches.length} city rule(s) <i>(new batch alerts)</i>`,
+    `🗓️ <b>SPOM Exam Monitor:</b> ${spomCount} watch(es) <i>(slot open / available / full)</i>`,
     '',
     'Choose an option below to set up or manage your alerts:',
   ].join('\n');
 
   const keyboard = [
     [{ text: '🔍 Find Batches & Set Alerts', callback_data: 'w:reg' }],
-    [{ text: `📋 Currently Monitoring (${summary.pins.length}) & Cities (${summary.watches.length})`, callback_data: 'm:list' }],
+    [{ text: '🗓️ SPOM Exam Slot Monitor (City / Centre)', callback_data: 's:st:0' }],
+    [{ text: `📋 My Monitors (${summary.pins.length + summary.watches.length + spomCount})`, callback_data: 'm:list' }],
     [{ text: '🌐 Open Website Dashboard (Synced)', url: syncUrl }],
   ];
   return { text, reply_markup: { inline_keyboard: keyboard } };
@@ -274,13 +283,168 @@ function buildListView(summary, originUrl, profileId) {
     parts.push('\n🏙️ <b>Monitoring Batches in City:</b> <i>No cities selected yet</i>');
   }
 
+  const spomWatches = summary.spomWatches || [];
+  if (spomWatches.length) {
+    parts.push('\n🗓️ <b>SPOM Exam Monitor (Slot Availability Alerts)</b>');
+    for (const s of spomWatches) {
+      const openInfo = s.open_dates_count > 0
+        ? `<b>${s.total_open_seats} seats</b> across ${s.open_dates_count} date(s)`
+        : '<i>0 open seats currently</i>';
+      parts.push(`• <b>${escapeTgHtml(s.city_name)}</b> — ${escapeTgHtml(s.centre_name)} (${openInfo})`);
+      keyboard.push([
+        {
+          text: `🗑️ Stop SPOM: ${s.city_name} (${s.centre_id === 'ALL' ? 'All Centres' : s.centre_name.slice(0, 18)})`,
+          callback_data: `d:s:${s.city_id}:${s.centre_id}`,
+        },
+      ]);
+    }
+  } else {
+    parts.push('\n🗓️ <b>SPOM Exam Monitor:</b> <i>No SPOM cities or centres selected yet</i>');
+  }
+
   keyboard.push([
-    { text: '🔍 Find Batches / Add City', callback_data: 'w:reg' },
-    { text: '🏠 Main Menu', callback_data: 'm:home' },
+    { text: '🔍 Find Batches', callback_data: 'w:reg' },
+    { text: '🗓️ Add SPOM City', callback_data: 's:st:0' },
   ]);
+  keyboard.push([{ text: '🏠 Main Menu', callback_data: 'm:home' }]);
   keyboard.push([{ text: '🌐 Open Synced Website', url: `${originUrl}/?p=${encodeURIComponent(profileId)}` }]);
 
   return { text: parts.join('\n'), reply_markup: { inline_keyboard: keyboard } };
+}
+
+function spomStateNameFor(stateId) {
+  return SPOM_INDIA_STATES.find((s) => s.id === String(stateId))?.name || `State ${stateId}`;
+}
+
+async function getSpomCitiesCached(store, stateId, proxyOpts = {}) {
+  const cached = await store.getCachedSpomList(`cities_${stateId}`);
+  if (cached?.length) return cached;
+  const cities = await fetchSpomCities(stateId, proxyOpts);
+  await store.setCachedSpomList(`cities_${stateId}`, cities);
+  return cities;
+}
+
+async function getSpomAvailabilityCachedOrLive(store, stateId, cityId, force = false, proxyOpts = {}) {
+  if (!force) {
+    const cached = await store.getCachedSpomAvailability(cityId, 'ALL');
+    if (cached?.fresh && Array.isArray(cached.centres)) {
+      return cached;
+    }
+  }
+  const cityCentres = (await store.getCachedSpomList(`centres_${cityId}`)) || (await fetchSpomCentres(cityId, proxyOpts));
+  await store.setCachedSpomList(`centres_${cityId}`, cityCentres);
+  const live = await fetchSpomCityAvailability({ cityId, centreId: 'ALL', centres: cityCentres, ...proxyOpts });
+  await store.setCachedSpomAvailability(
+    cityId,
+    'ALL',
+    live.centres.map((c) => ({ ...c, countryId: '1', stateId })),
+    live.allCentres,
+  );
+  return { centres: live.centres, allCentres: live.allCentres };
+}
+
+function buildSpomStatesView(page = 0) {
+  const perPage = 10;
+  const totalPages = Math.max(1, Math.ceil(SPOM_INDIA_STATES.length / perPage));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = SPOM_INDIA_STATES.slice(safePage * perPage, (safePage + 1) * perPage);
+  const rows = [];
+  for (let i = 0; i < slice.length; i += 2) {
+    rows.push(
+      slice.slice(i, i + 2).map((s) => ({
+        text: s.name,
+        callback_data: `s:ct:${s.id}:0`,
+      })),
+    );
+  }
+  const nav = [];
+  if (safePage > 0) nav.push({ text: '◀ Prev', callback_data: `s:st:${safePage - 1}` });
+  if (safePage < totalPages - 1) nav.push({ text: 'Next ▶', callback_data: `s:st:${safePage + 1}` });
+  if (nav.length) rows.push(nav);
+  rows.push([{ text: '⬅ Main Menu', callback_data: 'm:home' }]);
+  return {
+    text: `🗓️ <b>SPOM Step 1/2 — Select State (India)</b>\nPage ${safePage + 1} of ${totalPages}\n<i>(International centres available on the website)</i>`,
+    reply_markup: { inline_keyboard: rows },
+  };
+}
+
+function buildSpomCitiesView(stateId, cities, page = 0) {
+  const perPage = 10;
+  const totalPages = Math.max(1, Math.ceil(cities.length / perPage));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = cities.slice(safePage * perPage, (safePage + 1) * perPage);
+  const rows = [];
+  for (let i = 0; i < slice.length; i += 2) {
+    rows.push(
+      slice.slice(i, i + 2).map((c) => ({
+        text: c.name,
+        callback_data: `s:view:${stateId}:${c.id}`,
+      })),
+    );
+  }
+  const nav = [];
+  if (safePage > 0) nav.push({ text: '◀ Prev', callback_data: `s:ct:${stateId}:${safePage - 1}` });
+  if (safePage < totalPages - 1) nav.push({ text: 'Next ▶', callback_data: `s:ct:${stateId}:${safePage + 1}` });
+  if (nav.length) rows.push(nav);
+  rows.push([{ text: '⬅ States', callback_data: 's:st:0' }]);
+  return {
+    text: `🏙️ <b>SPOM Step 2/2 — Select City (${escapeTgHtml(spomStateNameFor(stateId))})</b>\nPage ${safePage + 1} of ${totalPages}`,
+    reply_markup: { inline_keyboard: rows },
+  };
+}
+
+function buildSpomCentresView({ stateId, cityId, cityName, centres, summary }) {
+  const watchedSet = new Set((summary.spomWatches || []).map((w) => `${w.city_id}:${w.centre_id}`));
+  const isWatchingCity = watchedSet.has(`${cityId}:ALL`);
+
+  const lines = [
+    `🗓️ <b>SPOM Exam Slots — ${escapeTgHtml(cityName)}</b>`,
+    '',
+  ];
+  const keyboard = [
+    [
+      {
+        text: isWatchingCity
+          ? `✓ Monitoring All Centres in ${cityName}`
+          : `🔔 Monitor All Centres in ${cityName}`,
+        callback_data: `s:wa:${stateId}:${cityId}`,
+      },
+    ],
+  ];
+
+  if (!centres.length) {
+    lines.push('<i>No SPOM test centres listed for this city right now.</i>');
+  } else {
+    centres.slice(0, 8).forEach((c, idx) => {
+      const openDates = (c.dates || []).filter((d) => d.totalSeats > 0);
+      const datePreview = openDates.length
+        ? openDates.slice(0, 3).map((d) => `${d.date} (${d.totalSeats})`).join(', ')
+        : ((c.dates || []).length ? `${c.dates.length} full date(s)` : 'No dates listed');
+      lines.push(
+        `${idx + 1}. <b>${escapeTgHtml(c.centreName)}</b> — <b>${c.totalSeats} seats</b>\n   <i>${escapeTgHtml(datePreview)}</i>`,
+      );
+      const watched = watchedSet.has(`${cityId}:${c.centreId}`);
+      keyboard.push([
+        {
+          text: watched
+            ? `✓ Monitoring ${c.centreName.slice(0, 26)}`
+            : `📌 Monitor ${c.centreName.slice(0, 26)} (${c.totalSeats})`,
+          callback_data: `s:wc:${stateId}:${cityId}:${c.centreId}`,
+        },
+      ]);
+    });
+  }
+
+  keyboard.push([
+    { text: '🔄 Refresh', callback_data: `s:ref:${stateId}:${cityId}` },
+    { text: '⬅ Cities', callback_data: `s:ct:${stateId}:0` },
+  ]);
+  keyboard.push([
+    { text: '📋 My Monitors', callback_data: 'm:list' },
+    { text: '🏠 Main Menu', callback_data: 'm:home' },
+  ]);
+
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: keyboard } };
 }
 
 export async function handleTelegramWebhook({
@@ -350,6 +514,117 @@ export async function handleTelegramWebhook({
     if (dataStr === 'w:reg') {
       await answerCallbackQuery(tg.botToken, cb.id);
       const view = buildRegionsView();
+      await editTelegramMessage(tg.botToken, chatId, messageId, view.text, { reply_markup: view.reply_markup });
+      return;
+    }
+
+    if (dataStr.startsWith('s:st:')) {
+      const page = Number(dataStr.split(':')[2] || 0);
+      await answerCallbackQuery(tg.botToken, cb.id);
+      const view = buildSpomStatesView(page);
+      await editTelegramMessage(tg.botToken, chatId, messageId, view.text, { reply_markup: view.reply_markup });
+      return;
+    }
+
+    const proxyOpts = { proxyUrl: env?.SPOM_PROXY_URL || '', proxyKey: env?.SPOM_PROXY_KEY || '' };
+
+    if (dataStr.startsWith('s:ct:')) {
+      const [, , stateId, pageStr] = dataStr.split(':');
+      await answerCallbackQuery(tg.botToken, cb.id, 'Loading SPOM cities…');
+      const cities = await getSpomCitiesCached(store, stateId, proxyOpts);
+      const view = buildSpomCitiesView(stateId, cities, Number(pageStr || 0));
+      await editTelegramMessage(tg.botToken, chatId, messageId, view.text, { reply_markup: view.reply_markup });
+      return;
+    }
+
+    if (dataStr.startsWith('s:view:') || dataStr.startsWith('s:ref:')) {
+      const force = dataStr.startsWith('s:ref:');
+      const [, , stateId, cityId] = dataStr.split(':');
+      await answerCallbackQuery(tg.botToken, cb.id, force ? 'Refreshing SPOM slots…' : 'Checking SPOM centres…');
+      const cities = await getSpomCitiesCached(store, stateId, proxyOpts);
+      const cityName = cities.find((c) => c.id === cityId)?.name || `City ${cityId}`;
+      const avail = await getSpomAvailabilityCachedOrLive(store, stateId, cityId, force, proxyOpts);
+      const summary = await store.getProfileSummary(pid);
+      const view = buildSpomCentresView({ stateId, cityId, cityName, centres: avail.centres || [], summary });
+      await editTelegramMessage(tg.botToken, chatId, messageId, view.text, { reply_markup: view.reply_markup });
+      return;
+    }
+
+    if (dataStr.startsWith('s:wa:')) {
+      const [, , stateId, cityId] = dataStr.split(':');
+      const cities = await getSpomCitiesCached(store, stateId, proxyOpts);
+      const cityName = cities.find((c) => c.id === cityId)?.name || `City ${cityId}`;
+      const avail = await getSpomAvailabilityCachedOrLive(store, stateId, cityId, false, proxyOpts);
+      const watchId = `${pid}::spom::${cityId}:ALL`;
+      const summaryBefore = await store.getProfileSummary(pid);
+      const already = (summaryBefore.spomWatches || []).some((w) => w.id === watchId);
+      if (already) {
+        await store.removeSpomWatch(pid, watchId);
+        await answerCallbackQuery(tg.botToken, cb.id, `Stopped SPOM watch for ${cityName}`);
+      } else {
+        await store.addSpomWatch(
+          pid,
+          {
+            countryId: '1',
+            countryName: 'India',
+            stateId,
+            stateName: spomStateNameFor(stateId),
+            cityId,
+            cityName,
+            centreId: 'ALL',
+            centreName: 'All Test Centres',
+          },
+          avail.centres || [],
+        );
+        await answerCallbackQuery(tg.botToken, cb.id, `Monitoring all SPOM centres in ${cityName}!`);
+      }
+      const summary = await store.getProfileSummary(pid);
+      const view = buildSpomCentresView({ stateId, cityId, cityName, centres: avail.centres || [], summary });
+      await editTelegramMessage(tg.botToken, chatId, messageId, view.text, { reply_markup: view.reply_markup });
+      return;
+    }
+
+    if (dataStr.startsWith('s:wc:')) {
+      const [, , stateId, cityId, centreId] = dataStr.split(':');
+      const cities = await getSpomCitiesCached(store, stateId, proxyOpts);
+      const cityName = cities.find((c) => c.id === cityId)?.name || `City ${cityId}`;
+      const avail = await getSpomAvailabilityCachedOrLive(store, stateId, cityId, false, proxyOpts);
+      const centre = (avail.centres || []).find((c) => String(c.centreId) === String(centreId));
+      const watchId = `${pid}::spom::${cityId}:${centreId}`;
+      const summaryBefore = await store.getProfileSummary(pid);
+      const already = (summaryBefore.spomWatches || []).some((w) => w.id === watchId);
+      if (already) {
+        await store.removeSpomWatch(pid, watchId);
+        await answerCallbackQuery(tg.botToken, cb.id, 'Stopped centre monitor.');
+      } else {
+        await store.addSpomWatch(
+          pid,
+          {
+            countryId: '1',
+            countryName: 'India',
+            stateId,
+            stateName: spomStateNameFor(stateId),
+            cityId,
+            cityName,
+            centreId,
+            centreName: centre?.centreName || `Centre ${centreId}`,
+          },
+          centre ? [centre] : [],
+        );
+        await answerCallbackQuery(tg.botToken, cb.id, `Monitoring ${centre?.centreName || 'centre'}!`);
+      }
+      const summary = await store.getProfileSummary(pid);
+      const view = buildSpomCentresView({ stateId, cityId, cityName, centres: avail.centres || [], summary });
+      await editTelegramMessage(tg.botToken, chatId, messageId, view.text, { reply_markup: view.reply_markup });
+      return;
+    }
+
+    if (dataStr.startsWith('d:s:')) {
+      const [, , cityId, centreId] = dataStr.split(':');
+      await store.removeSpomWatch(pid, `${pid}::spom::${cityId}:${centreId}`);
+      await answerCallbackQuery(tg.botToken, cb.id, 'SPOM monitor removed.');
+      const summary = await store.getProfileSummary(pid);
+      const view = buildListView(summary, originUrl, pid);
       await editTelegramMessage(tg.botToken, chatId, messageId, view.text, { reply_markup: view.reply_markup });
       return;
     }
@@ -521,6 +796,12 @@ export async function handleTelegramWebhook({
 
   if (text.startsWith('/watch')) {
     const view = buildRegionsView();
+    await sendTelegramMessage(tg.botToken, chatId, view.text, { reply_markup: view.reply_markup });
+    return;
+  }
+
+  if (text.startsWith('/spom')) {
+    const view = buildSpomStatesView(0);
     await sendTelegramMessage(tg.botToken, chatId, view.text, { reply_markup: view.reply_markup });
     return;
   }

@@ -38,19 +38,20 @@
               <span>Live</span>
             </span>
           </div>
-          <p class="brand-sub" id="last-checked-line">ICITSS · AICITSS</p>
+          <p class="brand-sub" id="last-checked-line">ICITSS · AICITSS · SPOM</p>
         </div>
       </div>
 
       <div class="topbar-actions">
         <button type="button" id="profile-btn" class="btn btn-ghost">Profile / Sync</button>
         <a
+          id="portal-link"
           href="https://www.icaionlineregistration.org/launchbatchdetail.aspx"
           target="_blank"
           rel="noopener noreferrer"
           class="btn btn-ghost sheen-btn"
         >
-          <span>ICAI Portal <span class="sheen-shift" aria-hidden="true">↗</span></span>
+          <span id="portal-link-label">ICAI Portal <span class="sheen-shift" aria-hidden="true">↗</span></span>
         </a>
       </div>
     </header>
@@ -79,9 +80,16 @@
     <!-- Main 2-Column Workspace -->
     <main class="workspace">
       <!-- Left: Find & Watch -->
-      <section class="panel" aria-label="Find and watch batches">
+      <section class="panel" aria-label="Find and watch batches or SPOM slots">
         <div class="panel-head">
-          <h2>Find &amp; Watch</h2>
+          <div class="mode-switch" role="group" aria-label="Monitor mode">
+            <button type="button" id="mode-batches-btn" class="mode-btn is-active" aria-pressed="true">
+              Batches
+            </button>
+            <button type="button" id="mode-spom-btn" class="mode-btn" aria-pressed="false">
+              SPOM Exam
+            </button>
+          </div>
           <button type="button" id="refresh-batches-btn" class="btn btn-ghost btn-sm" disabled>
             Refresh
           </button>
@@ -116,6 +124,42 @@
           </div>
         </form>
 
+        <form id="spom-form" class="filter-bar spom-filter-bar" hidden>
+          <label class="field">
+            <span>Country</span>
+            <select id="spom-country-select" required>
+              <option value="1">India</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>State</span>
+            <select id="spom-state-select" required>
+              <option value="">Select state…</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>City</span>
+            <select id="spom-city-select" required disabled>
+              <option value="">State first</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Test Centre</span>
+            <select id="spom-centre-select" required disabled>
+              <option value="ALL">All Test Centres</option>
+            </select>
+          </label>
+
+          <div class="filter-cta">
+            <button type="button" id="watch-spom-btn" class="btn-minimal" disabled>
+              + Monitor SPOM
+            </button>
+          </div>
+        </form>
+
         <div class="status-line" id="status-line" hidden>
           <span id="explorer-meta"></span>
           <span id="explorer-loader" class="loading-inline" hidden>
@@ -125,7 +169,7 @@
         </div>
 
         <!-- Adapted from HyperUI Application Tables 2-dark.html -->
-        <div role="region" aria-label="Available ICAI batches" tabindex="0" class="table-wrap">
+        <div role="region" aria-label="Available ICAI batches" tabindex="0" class="table-wrap" id="batches-table-wrap">
           <table class="batch-table">
             <thead>
               <tr>
@@ -140,6 +184,26 @@
               <tr>
                 <td colspan="5" class="empty-cell">
                   Select a Region and City to view batches.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div role="region" aria-label="SPOM exam test centre slots" tabindex="0" class="table-wrap" id="spom-table-wrap" hidden>
+          <table class="batch-table">
+            <thead>
+              <tr>
+                <th>Test Centre</th>
+                <th>Seats</th>
+                <th>Available / Full Dates</th>
+                <th class="th-right">Monitor</th>
+              </tr>
+            </thead>
+            <tbody id="spom-tbody">
+              <tr>
+                <td colspan="4" class="empty-cell">
+                  Select a State and City to view SPOM test centres and exam dates.
                 </td>
               </tr>
             </tbody>
@@ -180,6 +244,19 @@
             <button
               type="button"
               role="tab"
+              id="tab-spom"
+              aria-controls="panel-spom"
+              aria-selected="false"
+              tabindex="-1"
+              class="tab-btn"
+            >
+              SPOM Exam
+              <span class="tab-count" id="count-spom">0</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
               id="tab-activity"
               aria-controls="panel-activity"
               aria-selected="false"
@@ -201,6 +278,12 @@
         <div role="tabpanel" id="panel-cities" aria-labelledby="tab-cities" tabindex="0" class="tab-panel" hidden>
           <ul id="watches-list" class="clean-list">
             <li class="empty-item">No city monitors added yet.</li>
+          </ul>
+        </div>
+
+        <div role="tabpanel" id="panel-spom" aria-labelledby="tab-spom" tabindex="0" class="tab-panel" hidden>
+          <ul id="spom-watches-list" class="clean-list">
+            <li class="empty-item">No SPOM exam cities or centres monitored yet.</li>
           </ul>
         </div>
 

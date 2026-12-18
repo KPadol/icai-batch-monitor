@@ -91,7 +91,7 @@ export function parseGridViewBatches(html) {
   return batches;
 }
 
-function collectCookies(headers, jar) {
+export function collectCookies(headers, jar) {
   const rawCookies = typeof headers.getSetCookie === 'function'
     ? headers.getSetCookie()
     : (headers.get('set-cookie') ? [headers.get('set-cookie')] : []);
@@ -110,7 +110,7 @@ function formatCookieHeader(jar) {
   return Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
 }
 
-function buildHeaders(jar, extra = {}) {
+export function buildHeaders(jar, extra = {}) {
   const h = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -122,8 +122,7 @@ function buildHeaders(jar, extra = {}) {
   return h;
 }
 
-async function fetchWithTimeout(url, init = {}, timeoutMs = 15000) {
-  const maxAttempts = 3;
+export async function fetchWithTimeout(url, init = {}, timeoutMs = 15000, maxAttempts = 3) {
   let lastErr;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();

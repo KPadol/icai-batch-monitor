@@ -5,7 +5,7 @@
 <h1 align="center">ICAI Batch Monitor</h1>
 
 <p align="center">
-  Real-time ICITSS &amp; AICITSS batch launch and seat reopening monitor for CA students, powered by Cloudflare Workers, Pages, and an interactive Telegram Bot.
+  Real-time ICITSS, AICITSS &amp; SPOM Exam batch and seat monitor for CA students, powered by Cloudflare Workers, Pages, interactive Telegram Bot, and ntfy push alerts.
 </p>
 
 <p align="center">
@@ -35,6 +35,7 @@
 
 - **Monitoring Batches in City (`+ Monitor City`):** Watch any `Region → City (POU) → Course` (or **All Courses in City**) for brand-new batch launches without false alarms on existing batches.
 - **Currently Monitoring (Seat & Schedule Tracking):** Monitor one or multiple specific batches across cities with live seat counts, Start/End dates, and batch timings — get notified on `0 → >0` reopenings, seat drops, or full (`0`) status.
+- **SPOM Exam Monitor (City & Test Centres):** Live tracking from [`spmt.icai.org`](https://spmt.icai.org/ICAI/LoginAction_showSlotDetails.action) across all Indian & international SPOM test centres — view open/full exam dates, click any date to inspect time-slot capacities, and get alerts when new slots open, reopen (`0 → >0`), change, or become full.
 - **Interactive Telegram Bot (`@icai_batch_monitor_bot`):** 1-click linking (`Get Telegram Alerts ↗`), full in-bot Region → City → Course → Batch setup (`/start`, `/watch`, `/list`, `/stop`), `@icaibatchalerts` channel membership precondition gate, and instant confirmations on web changes.
 - **Free Phone Push (`ntfy.sh`):** Zero-signup mobile notifications on Android/iOS via a private per-profile topic (`Phone Push (ntfy)`), triggered only when batches open or seats change.
 - **Clean Minimalist UI & Multi-Device Sync:** Dark-mode interface polished via `/polishfrontend`, zero-login guest mode, `?p=<profile_id>` sync link, or salted SHA-256 `username + passcode` sign-in across phone and laptop.
@@ -88,6 +89,14 @@ npm run deploy
 npm run deploy:pages
 ```
 
+### SPOM Relay / India Sync (Required when `spmt.icai.org` blocks Cloudflare IPs)
+
+`spmt.icai.org` frequently drops connections from Cloudflare Workers' egress IPs. You can feed SPOM city catalogs and live 2-minute slot updates from an India IP (or an India HTTPS relay via `SPOM_PROXY_URL`):
+
+```bash
+ADMIN_KEY=your_admin_key node scripts/spom-sync.mjs --seed --loop
+```
+
 ### Cloudflare Git Auto-Deploy
 
 To have Cloudflare automatically build and deploy on every push to `main`:
@@ -103,13 +112,15 @@ To have Cloudflare automatically build and deploy on every push to `main`:
 │   ├── index.js      # Worker API router, Cron poller & Pages Service Binding target
 │   ├── store.js      # Durable Object SQLite schema, caching & profile storage
 │   ├── icai.js       # ASP.NET WebForms ViewState session & parallel GridView scraper
-│   ├── diff.js       # Snapshot diffing for new batches & seat transitions
+│   ├── spom.js       # ICAI SPOM portal scraper (states, cities, centres, dates & time slots)
+│   ├── diff.js       # Snapshot diffing for new batches, SPOM exam slots & seat transitions
 │   ├── notify.js     # Telegram Bot formatting, delivery & membership helpers
 │   ├── tgbot.js      # Interactive Telegram inline menu & command handler
 │   ├── auth.js       # Salted SHA-256 passcode hashing & handle normalization
 │   └── vapid.js      # WebCrypto P-256 VAPID keypair helper (optional backend support)
 ├── public/           # Minimalist student dashboard, static assets & icons
 ├── pages/            # Cloudflare Pages config, build.mjs & /api/* Service Binding proxy
+├── scripts/          # India SPOM sync helper (scripts/spom-sync.mjs)
 ├── tests/            # Node unit tests (npm test)
 ├── assets/           # Brand logos & social preview card
 └── .github/          # CI workflow, Dependabot, PR & issue templates

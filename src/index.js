@@ -6,6 +6,16 @@ import {
   fetchBatchesForList,
 } from './icai.js';
 import {
+  SPOM_COUNTRIES,
+  SPOM_INDIA_STATES,
+  SPOM_URL,
+  fetchSpomStates,
+  fetchSpomCities,
+  fetchSpomCentres,
+  fetchSpomCityAvailability,
+  fetchSpomTimeSlots,
+} from './spom.js';
+import {
   formatAlertContent,
   formatBatchDetailsLines,
   escapeTgHtml,
@@ -41,6 +51,13 @@ function json(data, status = 200) {
       'Cache-Control': 'no-store',
     },
   });
+}
+
+function spomProxyOpts(env) {
+  return {
+    proxyUrl: env?.SPOM_PROXY_URL || '',
+    proxyKey: env?.SPOM_PROXY_KEY || '',
+  };
 }
 
 function resolvePublicOrigin(env, urlOrigin = '') {
@@ -119,7 +136,18 @@ function formatTelegramSummary(summary, originUrl) {
     parts.push('\n🏙️ <b>Monitoring Batches in City:</b> <i>No cities selected yet</i>');
   }
 
-  parts.push(`\n🔗 <a href="${originUrl}">Open Website</a> • /watch (Add Alerts) · /list (Manage) · /stop`);
+  const spomWatches = summary.spomWatches || [];
+  if (spomWatches.length) {
+    parts.push('\n🗓️ <b>SPOM Exam Monitor (Slot Alerts)</b>');
+    for (const s of spomWatches) {
+      const openInfo = s.open_dates_count > 0
+        ? `${s.total_open_seats} seats (${s.open_dates_count} date${s.open_dates_count === 1 ? '' : 's'})`
+        : '0 open seats right now';
+      parts.push(`• <b>${escapeTgHtml(s.city_name)}</b> — ${escapeTgHtml(s.centre_name)} (${escapeTgHtml(openInfo)})`);
+    }
+  }
+
+  parts.push(`\n🔗 <a href="${originUrl}">Open Website</a> • /watch · /spom · /list · /stop`);
   return parts.join('\n');
 }
 
@@ -303,12 +331,35 @@ async function dispatchPollEvents(store, env, events) {
   }
 }
 
+async function enrichSpomTimeSlots(spomEvents, maxLookups = 4) {
+  let fetched = 0;
+  for (const ev of spomEvents) {
+    if (fetched >= maxLookups) break;
+    if (!ev.newSeats || ev.newSeats <= 0 || !ev.examDate || !ev.centreId || !ev.cityId || !ev.stateId) continue;
+    fetched++;
+    try {
+      ev.timeSlots = await fetchSpomTimeSlots({
+        countryId: ev.countryId || '1',
+        stateId: ev.stateId,
+        cityId: ev.cityId,
+        centreId: ev.centreId,
+        examDate: ev.examDate,
+        ...spomProxyOpts(env),
+      });
+    } catch {
+      // Non-fatal: still alert with total seats for the date
+    }
+  }
+}
+
 export async function runPollCycle(env) {
   const store = getStore(env);
   const plan = await store.getPollPlan();
-  if (!plan.length) {
-    await store.recordPollStatus('idle', 'No active city watches or pinned batches');
-    return { checkedGroups: 0, batchesSeen: 0, alertsTriggered: 0 };
+  const spomPlan = await store.getSpomPollPlan();
+
+  if (!plan.length && !spomPlan.length) {
+    await store.recordPollStatus('idle', 'No active batch or SPOM monitors');
+    return { checkedGroups: 0, batchesSeen: 0, spomCitiesChecked: 0, spomCentresSeen: 0, alertsTriggered: 0 };
   }
 
   const batchesByTarget = [];
@@ -339,19 +390,60 @@ export async function runPollCycle(env) {
     }
   }
 
-  const events = await store.applyPollResults(batchesByTarget);
+  const events = plan.length ? await store.applyPollResults(batchesByTarget) : [];
   await dispatchPollEvents(store, env, events);
 
+  const centresByCity = [];
+  let spomCentresSeen = 0;
+  for (const spomGroup of spomPlan) {
+    try {
+      let cachedCentres = await store.getCachedSpomList(`centres_${spomGroup.cityId}`);
+      if (!cachedCentres?.length) {
+        cachedCentres = await fetchSpomCentres(spomGroup.cityId, spomProxyOpts(env));
+        await store.setCachedSpomList(`centres_${spomGroup.cityId}`, cachedCentres);
+      }
+      const targetList = spomGroup.allCentres
+        ? cachedCentres
+        : cachedCentres.filter((c) => spomGroup.centreIds.includes(String(c.id)));
+      const { centres } = await fetchSpomCityAvailability({
+        cityId: spomGroup.cityId,
+        centreId: 'ALL',
+        centres: targetList,
+        ...spomProxyOpts(env),
+      });
+      spomCentresSeen += centres.length;
+      centresByCity.push({
+        countryId: spomGroup.countryId,
+        stateId: spomGroup.stateId,
+        stateName: spomGroup.stateName,
+        cityId: spomGroup.cityId,
+        cityName: spomGroup.cityName,
+        centres,
+      });
+    } catch (err) {
+      errors.push(`SPOM ${spomGroup.cityName || spomGroup.cityId} -> ${err?.message || String(err)}`);
+    }
+  }
+
+  const spomEvents = centresByCity.length ? await store.applySpomPollResults(centresByCity) : [];
+  if (spomEvents.length) {
+    await enrichSpomTimeSlots(spomEvents, 4);
+    await dispatchPollEvents(store, env, spomEvents);
+  }
+
+  const totalAlerts = events.length + spomEvents.length;
   const summary = errors.length
-    ? `Checked ${plan.length} center(s), ${batchesSeen} batches; ${errors.length} error(s): ${errors[0]}`
-    : `Checked ${plan.length} center(s), ${batchesSeen} batches, ${events.length} alert(s)`;
+    ? `Checked ${plan.length} ICAI (${batchesSeen} batches) + ${spomPlan.length} SPOM (${spomCentresSeen} centres); ${errors.length} error(s): ${errors[0]}`
+    : `Checked ${plan.length} ICAI (${batchesSeen} batches) + ${spomPlan.length} SPOM (${spomCentresSeen} centres), ${totalAlerts} alert(s)`;
 
   await store.recordPollStatus(errors.length ? 'partial_error' : 'ok', summary);
 
   return {
     checkedGroups: plan.length,
     batchesSeen,
-    alertsTriggered: events.length,
+    spomCitiesChecked: spomPlan.length,
+    spomCentresSeen,
+    alertsTriggered: totalAlerts,
     errors,
   };
 }
@@ -378,6 +470,9 @@ export default {
           regions: REGIONS,
           courses: COURSES,
           icaiUrl: env.ICAI_URL || ICAI_URL,
+          spomUrl: SPOM_URL,
+          spomCountries: SPOM_COUNTRIES,
+          spomIndiaStates: SPOM_INDIA_STATES,
           vapidPublicKey: vapid.publicKey,
         });
       }
@@ -467,6 +562,248 @@ export default {
         }
         await store.cacheLiveBatches(regionId, pouId, courseId, batches);
         return json({ regionId, pouId, courseId, batches, fromCache: false, fetchedAt: new Date().toISOString() });
+      }
+
+      if (path === '/api/spom/states' && request.method === 'GET') {
+        const countryId = url.searchParams.get('country') || '1';
+        const refresh = url.searchParams.get('refresh') === '1';
+        if (countryId === '1') {
+          return json({ countryId, states: SPOM_INDIA_STATES, fromCache: true });
+        }
+        if (!refresh) {
+          const cached = await store.getCachedSpomList(`states_${countryId}`);
+          if (cached) return json({ countryId, states: cached, fromCache: true });
+        }
+        const states = await fetchSpomStates(countryId, spomProxyOpts(env));
+        await store.setCachedSpomList(`states_${countryId}`, states);
+        return json({ countryId, states, fromCache: false });
+      }
+
+      if (path === '/api/spom/cities' && request.method === 'GET') {
+        const stateId = url.searchParams.get('state');
+        const refresh = url.searchParams.get('refresh') === '1';
+        if (!stateId) return json({ error: 'Missing state parameter' }, 400);
+        if (!refresh) {
+          const cached = await store.getCachedSpomList(`cities_${stateId}`);
+          if (cached) return json({ stateId, cities: cached, fromCache: true });
+        }
+        const cities = await fetchSpomCities(stateId, spomProxyOpts(env));
+        await store.setCachedSpomList(`cities_${stateId}`, cities);
+        return json({ stateId, cities, fromCache: false });
+      }
+
+      if (path === '/api/spom/centres' && request.method === 'GET') {
+        const cityId = url.searchParams.get('city');
+        const refresh = url.searchParams.get('refresh') === '1';
+        if (!cityId) return json({ error: 'Missing city parameter' }, 400);
+        if (!refresh) {
+          const cached = await store.getCachedSpomList(`centres_${cityId}`);
+          if (cached) return json({ cityId, centres: cached, fromCache: true });
+        }
+        const centres = await fetchSpomCentres(cityId, spomProxyOpts(env));
+        await store.setCachedSpomList(`centres_${cityId}`, centres);
+        return json({ cityId, centres, fromCache: false });
+      }
+
+      if (path === '/api/spom/availability' && request.method === 'GET') {
+        const countryId = url.searchParams.get('country') || '1';
+        const stateId = url.searchParams.get('state') || '';
+        const cityId = url.searchParams.get('city');
+        const centreId = url.searchParams.get('centre') || 'ALL';
+        const cacheOnly = url.searchParams.get('cacheOnly') === '1';
+        const force = url.searchParams.get('force') === '1';
+        if (!cityId) return json({ error: 'Missing city parameter' }, 400);
+
+        const cached = await store.getCachedSpomAvailability(cityId, centreId);
+        const allCached = !cached && centreId !== 'ALL'
+          ? await store.getCachedSpomAvailability(cityId, 'ALL')
+          : null;
+        const effectiveCached = cached || (allCached
+          ? {
+              ...allCached,
+              centres: (allCached.centres || []).filter((c) => String(c.centreId) === String(centreId)),
+            }
+          : null);
+        if (cacheOnly || (!force && effectiveCached?.fresh)) {
+          return json({
+            cityId,
+            centreId,
+            centres: effectiveCached?.centres || [],
+            allCentres: effectiveCached?.allCentres || [],
+            fromCache: true,
+            fetchedAt: effectiveCached?.fetchedAt || null,
+          });
+        }
+
+        try {
+          let cityCentres = await store.getCachedSpomList(`centres_${cityId}`);
+          if (!cityCentres?.length || force) {
+            cityCentres = await fetchSpomCentres(cityId, spomProxyOpts(env));
+            await store.setCachedSpomList(`centres_${cityId}`, cityCentres);
+          }
+
+          const live = await fetchSpomCityAvailability({
+            cityId,
+            centreId,
+            centres: cityCentres,
+            ...spomProxyOpts(env),
+          });
+          const enriched = live.centres.map((c) => ({ ...c, countryId, stateId }));
+          const fetchedAt = await store.setCachedSpomAvailability(cityId, centreId, enriched, live.allCentres);
+          return json({
+            cityId,
+            centreId,
+            centres: enriched,
+            allCentres: live.allCentres,
+            fromCache: false,
+            fetchedAt,
+          });
+        } catch (err) {
+          if (effectiveCached?.centres?.length) {
+            return json({
+              cityId,
+              centreId,
+              centres: effectiveCached.centres,
+              allCentres: effectiveCached.allCentres || [],
+              fromCache: true,
+              stale: true,
+              fetchedAt: effectiveCached.fetchedAt || null,
+            });
+          }
+          throw err;
+        }
+      }
+
+      if (path === '/api/spom/timeslots' && request.method === 'GET') {
+        const countryId = url.searchParams.get('country') || '1';
+        const stateId = url.searchParams.get('state');
+        const cityId = url.searchParams.get('city');
+        const centreId = url.searchParams.get('centre');
+        const examDate = url.searchParams.get('date');
+        if (!stateId || !cityId || !centreId || !examDate) {
+          return json({ error: 'state, city, centre, and date parameters are required' }, 400);
+        }
+        const slots = await fetchSpomTimeSlots({ countryId, stateId, cityId, centreId, examDate, ...spomProxyOpts(env) });
+        return json({ countryId, stateId, cityId, centreId, examDate, slots });
+      }
+
+      if (path === '/api/spom/poll-targets' && request.method === 'GET') {
+        if (!isAuthorizedAdmin(request, env)) return adminForbidden(env);
+        const targets = await store.getSpomPollPlan();
+        return json({ targets });
+      }
+
+      if (path === '/api/spom/ingest' && request.method === 'POST') {
+        if (!isAuthorizedAdmin(request, env)) return adminForbidden(env);
+        const body = await request.json();
+        if (body.lists && typeof body.lists === 'object') {
+          for (const [k, items] of Object.entries(body.lists)) {
+            if (Array.isArray(items)) {
+              await store.setCachedSpomList(k, items);
+            }
+          }
+        }
+        const centresByCity = Array.isArray(body.centresByCity) ? body.centresByCity : [];
+        for (const group of centresByCity) {
+          if (group.cityId && Array.isArray(group.centres)) {
+            await store.setCachedSpomAvailability(
+              group.cityId,
+              'ALL',
+              group.centres,
+              group.allCentres || group.centres.map((c) => ({ id: c.centreId, name: c.centreName })),
+            );
+          }
+        }
+        const spomEvents = centresByCity.length ? await store.applySpomPollResults(centresByCity) : [];
+        if (spomEvents.length) {
+          await dispatchPollEvents(store, env, spomEvents);
+        }
+        return json({ ok: true, alertsTriggered: spomEvents.length });
+      }
+
+      if (path === '/api/spom/watches' && request.method === 'POST') {
+        const body = await request.json();
+        const profileId = isAuthorizedAdmin(request, env) && body.asAdmin
+          ? 'admin'
+          : sanitizeProfileId(body.profileId || getProfileId(request, url));
+        const {
+          countryId = '1',
+          countryName = 'India',
+          stateId,
+          stateName = '',
+          cityId,
+          cityName,
+          centreId = 'ALL',
+          centreName,
+          initialCentres: clientCentres,
+        } = body;
+        if (!stateId || !cityId) {
+          return json({ error: 'stateId and cityId are required' }, 400);
+        }
+
+        let initialCentres = Array.isArray(clientCentres) ? clientCentres : null;
+        if (!initialCentres) {
+          const cached = await store.getCachedSpomAvailability(cityId, centreId);
+          if (cached?.fresh && Array.isArray(cached.centres)) {
+            initialCentres = cached.centres;
+          }
+        }
+        if (!initialCentres) {
+          try {
+            let cityCentres = await store.getCachedSpomList(`centres_${cityId}`);
+            if (!cityCentres?.length) {
+              cityCentres = await fetchSpomCentres(cityId, spomProxyOpts(env));
+              await store.setCachedSpomList(`centres_${cityId}`, cityCentres);
+            }
+            const live = await fetchSpomCityAvailability({ cityId, centreId, centres: cityCentres, ...spomProxyOpts(env) });
+            initialCentres = live.centres;
+          } catch {
+            initialCentres = null;
+          }
+        }
+
+        const saved = await store.addSpomWatch(
+          profileId,
+          { countryId, countryName, stateId, stateName, cityId, cityName, centreId, centreName },
+          initialCentres,
+        );
+
+        const openCentres = (initialCentres || []).filter((c) => c.totalSeats > 0);
+        const totalOpenSeats = (initialCentres || []).reduce((acc, c) => acc + Number(c.totalSeats || 0), 0);
+        const msgParts = [
+          '🗓️ <b>Added SPOM Exam Slot Monitor</b>',
+          `• <b>City:</b> ${escapeTgHtml(saved.city_name)}${saved.state_name ? ` (${escapeTgHtml(saved.state_name)})` : ''}`,
+          `• <b>Test Centre:</b> ${escapeTgHtml(saved.centre_name)}`,
+        ];
+        if (openCentres.length) {
+          msgParts.push(`\n<b>Currently Open (${totalOpenSeats} seats):</b>`);
+          openCentres.slice(0, 6).forEach((c) => {
+            const openDates = (c.dates || []).filter((d) => d.totalSeats > 0).slice(0, 3)
+              .map((d) => `${d.date} (${d.totalSeats})`).join(', ');
+            msgParts.push(`• <b>${escapeTgHtml(c.centreName)}</b>: ${escapeTgHtml(openDates)}`);
+          });
+        } else {
+          msgParts.push('\n<i>No open SPOM seats right now — you will be alerted the instant slots open or become available.</i>');
+        }
+        ctx.waitUntil(notifyProfileTelegram(store, env, profileId, msgParts.join('\n')));
+        return json({ watch: saved });
+      }
+
+      if (path.startsWith('/api/spom/watches/') && request.method === 'DELETE') {
+        const profileId = getProfileId(request, url);
+        const id = decodeURIComponent(path.slice('/api/spom/watches/'.length));
+        const res = await store.removeSpomWatch(profileId, id);
+        if (res.watch) {
+          ctx.waitUntil(
+            notifyProfileTelegram(
+              store,
+              env,
+              profileId,
+              `🗑️ <b>Removed SPOM Exam Monitor</b>\n• <b>City:</b> ${escapeTgHtml(res.watch.city_name)}\n• <b>Centre:</b> ${escapeTgHtml(res.watch.centre_name)}`,
+            ),
+          );
+        }
+        return json({ deleted: res.deleted });
       }
 
       if (path === '/api/watches' && request.method === 'POST') {
@@ -784,6 +1121,46 @@ export default {
               summary = await store.getProfileSummary(profileId);
             }
           }
+          if ((summary.spomWatches || []).length) {
+            const seenCities = new Set();
+            const centresByCity = [];
+            for (const sw of summary.spomWatches) {
+              const key = `${sw.city_id}:${sw.centre_id}`;
+              if (seenCities.has(key)) continue;
+              seenCities.add(key);
+              try {
+                let cityCentres = await store.getCachedSpomList(`centres_${sw.city_id}`);
+                if (!cityCentres?.length) {
+                  cityCentres = await fetchSpomCentres(sw.city_id, spomProxyOpts(env));
+                  await store.setCachedSpomList(`centres_${sw.city_id}`, cityCentres);
+                }
+                const live = await fetchSpomCityAvailability({
+                  cityId: sw.city_id,
+                  centreId: sw.centre_id,
+                  centres: cityCentres,
+                  ...spomProxyOpts(env),
+                });
+                centresByCity.push({
+                  countryId: sw.country_id,
+                  stateId: sw.state_id,
+                  stateName: sw.state_name,
+                  cityId: sw.city_id,
+                  cityName: sw.city_name,
+                  centres: live.centres,
+                });
+              } catch {
+                // Non-fatal
+              }
+            }
+            if (centresByCity.length) {
+              const spomEvents = await store.applySpomPollResults(centresByCity);
+              if (spomEvents.length) {
+                await enrichSpomTimeSlots(spomEvents, 2);
+                await dispatchPollEvents(store, env, spomEvents);
+              }
+              summary = await store.getProfileSummary(profileId);
+            }
+          }
           title = `Live Check — ${new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST`;
         }
 
@@ -882,20 +1259,22 @@ export default {
           : url.origin;
 
         const welcomeHtml = [
-          '📌 <b>Welcome to ICAI Batch Alerts!</b>',
+          '📌 <b>Welcome to ICAI Batch &amp; SPOM Alerts!</b>',
           '',
-          'This channel posts live ICITSS / AICITSS updates every 2 minutes whenever new batches launch or cancelled seats reopen (0 → &gt;0).',
+          'This channel &amp; bot monitor live ICITSS / AICITSS batches and SPOM Exam test centre slots every 2 minutes.',
           '',
-          '🎯 <b>Want Personal Alerts Only for Your City &amp; Batches?</b>',
+          '🎯 <b>Want Personal Alerts Only for Your City, Batches &amp; SPOM Centres?</b>',
           '1. Stay joined to this channel.',
           '2. Tap <b>🤖 Set Up My Personal Alerts</b> below to start the bot.',
-          '3. Use either or both alert modes:',
-          '   • <b>Currently Monitoring</b> — Track seat changes in a specific batch (Start/End dates &amp; timings shown).',
-          '   • <b>Monitoring Batches in City</b> — Get alerted the instant ICAI opens a new batch in your city.',
+          '3. Use any of these modes:',
+          '   • <b>Currently Monitoring</b> — Track seat changes in a specific ICITSS/AICITSS batch.',
+          '   • <b>Monitoring Batches in City</b> — Alert when ICAI opens a new batch in your city.',
+          '   • <b>SPOM Exam Monitor</b> — Alert when SPOM exam slots open, reopen, change, or fill up.',
           '',
           '<b>Bot Commands:</b>',
-          '• /watch — Find batches &amp; add alerts',
-          '• /list — View Currently Monitoring &amp; City alerts',
+          '• /watch — Find ICITSS/AICITSS batches',
+          '• /spom — Monitor SPOM exam slots by city or centre',
+          '• /list — View or remove active alerts',
           '• /stop — Pause personal alerts',
         ].join('\n');
 
@@ -931,7 +1310,7 @@ export default {
           store,
           env,
           tg,
-          originUrl: url.origin,
+          originUrl: resolvePublicOrigin(env, url.origin),
           sanitizeProfileId,
           promptToJoinChannel,
           formatTelegramSummary,

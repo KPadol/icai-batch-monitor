@@ -5,7 +5,13 @@ import {
   extractSelectOptions,
   parseGridViewBatches,
 } from '../src/icai.js';
-import { detectBatchEvents } from '../src/diff.js';
+import { detectBatchEvents, detectSpomEvents } from '../src/diff.js';
+import {
+  formatSpomDateForForm,
+  parseSpomAddressResponse,
+  parseSpomDelimitedList,
+  parseSpomTimeSlotsTable,
+} from '../src/spom.js';
 import { generateVapidKeys } from '../src/vapid.js';
 import {
   formatAlertContent,
@@ -329,4 +335,149 @@ test('normalizeNtfyTopic and ntfy action buttons format change alerts cleanly', 
   });
   assert.match(listMsg.message, /Currently Monitoring: None yet/);
   assert.equal(listMsg.actions[0].label, 'My List');
+});
+
+test('SPOM parsers handle delimited lists, dates, capacities, and slot tables', () => {
+  const cities = parseSpomDelimitedList('\n357$$Mumbai##364$$Pune##-1$$Select City\n');
+  assert.deepEqual(cities, [
+    { id: '357', name: 'Mumbai' },
+    { id: '364', name: 'Pune' },
+  ]);
+  assert.deepEqual(parseSpomDelimitedList('null'), []);
+
+  assert.equal(formatSpomDateForForm('28-DEC-2026'), '28-Dec-26');
+  assert.equal(formatSpomDateForForm('4-JAN-2027'), '04-Jan-27');
+
+  const parsedAvail = parseSpomAddressResponse(
+    'BUILDING NO 2, KONDHWA PUNE##,28-DEC-2026&&0,26-DEC-2026&&0,28-DEC-2026&&22,26-DEC-2026&&0',
+  );
+  assert.equal(parsedAvail.address, 'BUILDING NO 2, KONDHWA PUNE');
+  assert.equal(parsedAvail.noSlotsMessage, '');
+  assert.equal(parsedAvail.dates.length, 2);
+  assert.equal(parsedAvail.dates[0].date, '26-DEC-2026');
+  assert.equal(parsedAvail.dates[0].totalSeats, 0);
+  assert.equal(parsedAvail.dates[0].slotCount, 2);
+  assert.equal(parsedAvail.dates[0].status, 'full');
+  assert.equal(parsedAvail.dates[1].date, '28-DEC-2026');
+  assert.equal(parsedAvail.dates[1].totalSeats, 22);
+  assert.equal(parsedAvail.dates[1].openSlotCount, 1);
+  assert.equal(parsedAvail.dates[1].status, 'available');
+
+  const noSlots = parseSpomAddressResponse(
+    'DAHISAR EAST##,NoDatesAvlMsg=No slots available for booking, please contact the Helpdesk Team.',
+  );
+  assert.equal(noSlots.dates.length, 0);
+  assert.match(noSlots.noSlotsMessage, /No slots available/);
+
+  const slotHtml = `
+    <table id="slotDetails1">
+      <thead><tr><th>Sr. No.</th><th>Time Slot</th><th>Available Seats</th></tr></thead>
+      <tr><td>1</td><td>08:00 AM - 11:00 AM</td><td>0</td></tr>
+      <tr><td>2</td><td>12:00 PM - 03:00 PM</td><td>22</td></tr>
+    </table>
+  `;
+  assert.deepEqual(parseSpomTimeSlotsTable(slotHtml), [
+    { srNo: '1', timeSlot: '08:00 AM - 11:00 AM', availableSeats: 0 },
+    { srNo: '2', timeSlot: '12:00 PM - 03:00 PM', availableSeats: 22 },
+  ]);
+});
+
+test('detectSpomEvents seeds silently then emits NEW_SLOT, SEAT_REOPENED, SEAT_CHANGE, and FULL transitions', () => {
+  const spomSnapshotsMap = new Map();
+  const spomWatches = [
+    { id: 'stu_1::spom::364:ALL', profile_id: 'stu_1', city_id: '364', centre_id: 'ALL', active: 1, seeded: 0 },
+    { id: 'stu_2::spom::364:8430', profile_id: 'stu_2', city_id: '364', centre_id: '8430', active: 1, seeded: 1 },
+  ];
+
+  // Pass 1: stu_1 is unseeded (silent), stu_2 gets NEW_SLOT for 8430 only
+  const pass1 = detectSpomEvents({
+    centresByCity: [{
+      countryId: '1',
+      stateId: '16',
+      stateName: 'Maharashtra',
+      cityId: '364',
+      cityName: 'Pune',
+      centres: [
+        {
+          centreId: '8430',
+          centreName: 'VISHWAKARMA',
+          address: 'Kondhwa',
+          dates: [{ date: '28-DEC-2026', totalSeats: 0, slotCount: 2, openSlotCount: 0 }],
+        },
+        {
+          centreId: '1263',
+          centreName: 'DEXIT PUNE',
+          address: 'Swargate',
+          dates: [{ date: '29-DEC-2026', totalSeats: 5, slotCount: 2, openSlotCount: 1 }],
+        },
+      ],
+    }],
+    spomWatches,
+    spomSnapshotsMap,
+    nowIso: '2026-12-18T11:30:00Z',
+  });
+
+  assert.deepEqual(pass1.seededWatchIds, ['stu_1::spom::364:ALL']);
+  assert.equal(pass1.events.length, 1);
+  assert.equal(pass1.events[0].eventType, 'SPOM_NEW_SLOT');
+  assert.deepEqual(pass1.events[0].matchedProfileIds, ['stu_2']);
+
+  spomWatches[0].seeded = 1;
+
+  // Pass 2: 8430 reopens (0 -> 22), 1263 drops to full (5 -> 0), and new date opens on 8430 (29-DEC-2026 with 14 seats)
+  const pass2 = detectSpomEvents({
+    centresByCity: [{
+      countryId: '1',
+      stateId: '16',
+      stateName: 'Maharashtra',
+      cityId: '364',
+      cityName: 'Pune',
+      centres: [
+        {
+          centreId: '8430',
+          centreName: 'VISHWAKARMA',
+          address: 'Kondhwa',
+          dates: [
+            { date: '28-DEC-2026', totalSeats: 22, slotCount: 2, openSlotCount: 1 },
+            { date: '29-DEC-2026', totalSeats: 14, slotCount: 2, openSlotCount: 1 },
+          ],
+        },
+        {
+          centreId: '1263',
+          centreName: 'DEXIT PUNE',
+          address: 'Swargate',
+          dates: [{ date: '29-DEC-2026', totalSeats: 0, slotCount: 2, openSlotCount: 0 }],
+        },
+      ],
+    }],
+    spomWatches,
+    spomSnapshotsMap,
+    nowIso: '2026-12-18T11:32:00Z',
+  });
+
+  assert.equal(pass2.events.length, 3);
+  const byType = Object.fromEntries(pass2.events.map((e) => [e.eventType, e]));
+  assert.deepEqual(byType.SPOM_SEAT_REOPENED.matchedProfileIds.sort(), ['stu_1', 'stu_2']);
+  assert.equal(byType.SPOM_SEAT_REOPENED.newSeats, 22);
+  assert.deepEqual(byType.SPOM_NEW_SLOT.matchedProfileIds.sort(), ['stu_1', 'stu_2']);
+  assert.deepEqual(byType.SPOM_FULL.matchedProfileIds, ['stu_1']);
+  assert.equal(byType.SPOM_FULL.prevSeats, 5);
+  assert.equal(byType.SPOM_FULL.newSeats, 0);
+
+  const formatted = formatAlertContent({
+    ...byType.SPOM_SEAT_REOPENED,
+    timeSlots: [
+      { timeSlot: '08:00 AM - 11:00 AM', availableSeats: 0 },
+      { timeSlot: '12:00 PM - 03:00 PM', availableSeats: 22 },
+    ],
+  });
+  assert.match(formatted.telegramHtml, /12:00 PM - 03:00 PM.*22/);
+  assert.match(formatted.telegramHtml, /spmt\.icai\.org/);
+
+  const ntfyPayload = buildNtfyMessage({
+    ...byType.SPOM_SEAT_REOPENED,
+    timeSlots: [{ timeSlot: '12:00 PM - 03:00 PM', availableSeats: 22 }],
+  });
+  assert.equal(ntfyPayload.priority, 5);
+  assert.match(ntfyPayload.message, /12:00 PM - 03:00 PM \(22\)/);
 });

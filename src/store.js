@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { COURSES } from './icai.js';
 import { generateVapidKeys } from './vapid.js';
-import { detectBatchEvents } from './diff.js';
+import { detectBatchEvents, detectSpomEvents } from './diff.js';
 import { hashPasscode, verifyPasscode, normalizeHandle } from './auth.js';
 
 export class MonitorStore extends DurableObject {
@@ -130,6 +130,39 @@ export class MonitorStore extends DurableObject {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS spom_watches (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL DEFAULT 'admin',
+        country_id TEXT NOT NULL DEFAULT '1',
+        country_name TEXT NOT NULL DEFAULT 'India',
+        state_id TEXT NOT NULL,
+        state_name TEXT NOT NULL,
+        city_id TEXT NOT NULL,
+        city_name TEXT NOT NULL,
+        centre_id TEXT NOT NULL DEFAULT 'ALL',
+        centre_name TEXT NOT NULL DEFAULT 'All Test Centres',
+        seeded INTEGER NOT NULL DEFAULT 0,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS spom_snapshots (
+        snap_key TEXT PRIMARY KEY,
+        country_id TEXT NOT NULL DEFAULT '1',
+        state_id TEXT NOT NULL DEFAULT '',
+        city_id TEXT NOT NULL,
+        city_name TEXT NOT NULL DEFAULT '',
+        centre_id TEXT NOT NULL,
+        centre_name TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        exam_date TEXT NOT NULL,
+        total_seats INTEGER NOT NULL DEFAULT 0,
+        slot_count INTEGER NOT NULL DEFAULT 0,
+        open_slot_count INTEGER NOT NULL DEFAULT 0,
+        first_seen_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     // Safe forward migrations for existing live Durable Object tables
@@ -217,6 +250,67 @@ export class MonitorStore extends DurableObject {
       `pous_cache_${regionId}`,
       JSON.stringify({ ...data, cachedAt: Date.now() }),
     );
+  }
+
+  getCachedSpomList(key, maxAgeMs = 604800000) {
+    const raw = this.getMeta(`spom_list_${key}`);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (Date.now() - parsed.cachedAt <= maxAgeMs && Array.isArray(parsed.items)) {
+        return parsed.items;
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
+    return null;
+  }
+
+  setCachedSpomList(key, items) {
+    this.setMeta(`spom_list_${key}`, JSON.stringify({ items, cachedAt: Date.now() }));
+  }
+
+  getCachedSpomAvailability(cityId, centreId = 'ALL', maxAgeMs = 90000) {
+    const raw = this.getMeta(`spom_avail_${cityId}:${centreId}`);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return {
+        ...parsed,
+        fresh: Boolean(parsed.cachedAt && Date.now() - parsed.cachedAt <= maxAgeMs),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  setCachedSpomAvailability(cityId, centreId, centres, allCentres = []) {
+    const cachedAt = Date.now();
+    const nowIso = new Date(cachedAt).toISOString();
+    for (const c of centres || []) {
+      for (const d of c.dates || []) {
+        this.upsertSpomSnapshot({
+          snapKey: `${c.centreId}::${d.date}`,
+          countryId: c.countryId || '1',
+          stateId: c.stateId || '',
+          cityId: String(cityId),
+          cityName: c.cityName || '',
+          centreId: String(c.centreId),
+          centreName: c.centreName || '',
+          address: c.address || '',
+          examDate: d.date,
+          totalSeats: Number(d.totalSeats ?? 0),
+          slotCount: Number(d.slotCount ?? 0),
+          openSlotCount: Number(d.openSlotCount ?? 0),
+          nowIso,
+        });
+      }
+    }
+    this.setMeta(
+      `spom_avail_${cityId}:${centreId}`,
+      JSON.stringify({ centres, allCentres, cachedAt, fetchedAt: nowIso }),
+    );
+    return nowIso;
   }
 
   getCachedBatches(regionId, pouId, courseId, maxAgeMs = 90000) {
@@ -363,12 +457,38 @@ export class MonitorStore extends DurableObject {
             }
           : p;
       });
-    return { watches, pins };
+    const spomWatches = this.sql
+      .exec('SELECT * FROM spom_watches WHERE profile_id = ? AND active = 1 ORDER BY created_at DESC', profileId)
+      .toArray()
+      .map((w) => {
+        const snaps = w.centre_id === 'ALL'
+          ? this.sql
+              .exec(
+                'SELECT exam_date, total_seats, centre_name FROM spom_snapshots WHERE city_id = ?',
+                w.city_id,
+              )
+              .toArray()
+          : this.sql
+              .exec(
+                'SELECT exam_date, total_seats, centre_name FROM spom_snapshots WHERE centre_id = ?',
+                w.centre_id,
+              )
+              .toArray();
+        const openSnaps = snaps.filter((s) => Number(s.total_seats ?? 0) > 0);
+        const totalOpenSeats = openSnaps.reduce((acc, s) => acc + Number(s.total_seats || 0), 0);
+        return {
+          ...w,
+          open_dates_count: openSnaps.length,
+          total_open_seats: totalOpenSeats,
+          tracked_dates_count: snaps.length,
+        };
+      });
+    return { watches, pins, spomWatches };
   }
 
   getDashboardState(profileId, envBotToken, envDefaultChatId) {
     const pid = profileId || 'admin';
-    const { watches, pins } = this.getProfileSummary(pid);
+    const { watches, pins, spomWatches } = this.getProfileSummary(pid);
 
     const allAlerts = this.sql
       .exec('SELECT * FROM alert_events ORDER BY id DESC LIMIT 100')
@@ -405,10 +525,12 @@ export class MonitorStore extends DurableObject {
       profile: profileRow ? { handle: profileRow.handle, displayName: profileRow.display_name } : null,
       watches,
       pins,
+      spomWatches,
       alerts,
       stats: {
         watchCount: watches.length,
         pinCount: pins.length,
+        spomWatchCount: spomWatches.length,
         lastPollAt: this.getMeta('last_poll_at') || null,
         lastPollStatus: this.getMeta('last_poll_status') || 'idle',
         lastPollMessage: this.getMeta('last_poll_message') || 'Auto-checking batches',
@@ -476,6 +598,109 @@ export class MonitorStore extends DurableObject {
       .exec('SELECT * FROM city_watches WHERE id = ? AND profile_id = ?', watchId, pid)
       .toArray()[0] || null;
     this.sql.exec('DELETE FROM city_watches WHERE id = ? AND profile_id = ?', watchId, pid);
+    return { deleted: watchId, watch: existing };
+  }
+
+  upsertSpomSnapshot(s) {
+    const nowIso = s.nowIso || s.updatedAt || new Date().toISOString();
+    const snapKey = s.snapKey || `${s.centreId}::${s.examDate}`;
+    this.sql.exec(
+      `INSERT INTO spom_snapshots
+       (snap_key, country_id, state_id, city_id, city_name, centre_id, centre_name, address, exam_date, total_seats, slot_count, open_slot_count, first_seen_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(snap_key) DO UPDATE SET
+         country_id = excluded.country_id,
+         state_id = excluded.state_id,
+         city_id = excluded.city_id,
+         city_name = CASE WHEN excluded.city_name != '' THEN excluded.city_name ELSE spom_snapshots.city_name END,
+         centre_name = CASE WHEN excluded.centre_name != '' THEN excluded.centre_name ELSE spom_snapshots.centre_name END,
+         address = CASE WHEN excluded.address != '' THEN excluded.address ELSE spom_snapshots.address END,
+         total_seats = excluded.total_seats,
+         slot_count = excluded.slot_count,
+         open_slot_count = excluded.open_slot_count,
+         updated_at = excluded.updated_at`,
+      snapKey,
+      String(s.countryId || '1'),
+      String(s.stateId || ''),
+      String(s.cityId || ''),
+      s.cityName || '',
+      String(s.centreId),
+      s.centreName || '',
+      s.address || '',
+      s.examDate,
+      Number(s.totalSeats ?? 0),
+      Number(s.slotCount ?? 0),
+      Number(s.openSlotCount ?? 0),
+      s.firstSeenAt || nowIso,
+      nowIso,
+    );
+  }
+
+  addSpomWatch(profileId, rule, initialCentres = null) {
+    const pid = profileId || 'admin';
+    const centreId = String(rule.centreId || 'ALL');
+    const id = `${pid}::spom::${rule.cityId}:${centreId}`;
+    const nowIso = new Date().toISOString();
+    const seeded = Array.isArray(initialCentres) ? 1 : 0;
+
+    this.sql.exec(
+      `INSERT INTO spom_watches
+       (id, profile_id, country_id, country_name, state_id, state_name, city_id, city_name, centre_id, centre_name, seeded, active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         country_id = excluded.country_id,
+         country_name = excluded.country_name,
+         state_id = excluded.state_id,
+         state_name = excluded.state_name,
+         city_name = excluded.city_name,
+         centre_name = excluded.centre_name,
+         active = 1,
+         seeded = MAX(spom_watches.seeded, excluded.seeded)`,
+      id,
+      pid,
+      String(rule.countryId || '1'),
+      rule.countryName || 'India',
+      String(rule.stateId || ''),
+      rule.stateName || '',
+      String(rule.cityId),
+      rule.cityName || `City ${rule.cityId}`,
+      centreId,
+      rule.centreName || (centreId === 'ALL' ? 'All Test Centres' : `Centre ${centreId}`),
+      seeded,
+      nowIso,
+    );
+
+    if (Array.isArray(initialCentres)) {
+      for (const c of initialCentres) {
+        for (const d of c.dates || []) {
+          this.upsertSpomSnapshot({
+            snapKey: `${c.centreId}::${d.date}`,
+            countryId: String(rule.countryId || '1'),
+            stateId: String(rule.stateId || ''),
+            cityId: String(rule.cityId),
+            cityName: rule.cityName || '',
+            centreId: String(c.centreId),
+            centreName: c.centreName || '',
+            address: c.address || '',
+            examDate: d.date,
+            totalSeats: Number(d.totalSeats ?? 0),
+            slotCount: Number(d.slotCount ?? 0),
+            openSlotCount: Number(d.openSlotCount ?? 0),
+            nowIso,
+          });
+        }
+      }
+    }
+
+    return this.sql.exec('SELECT * FROM spom_watches WHERE id = ?', id).one();
+  }
+
+  removeSpomWatch(profileId, watchId) {
+    const pid = profileId || 'admin';
+    const existing = this.sql
+      .exec('SELECT * FROM spom_watches WHERE id = ? AND profile_id = ?', watchId, pid)
+      .toArray()[0] || null;
+    this.sql.exec('DELETE FROM spom_watches WHERE id = ? AND profile_id = ?', watchId, pid);
     return { deleted: watchId, watch: existing };
   }
 
@@ -820,6 +1045,94 @@ export class MonitorStore extends DurableObject {
         ev.batchNo,
         ev.pouName || '',
         ev.courseName || '',
+        ev.prevSeats,
+        ev.newSeats,
+        msg,
+        JSON.stringify(ev.matchedProfileIds || []),
+        ev.createdAt,
+      ).one();
+      insertedEvents.push({ ...ev, id: res.id });
+    }
+
+    return insertedEvents;
+  }
+
+  getSpomPollPlan() {
+    const watches = this.sql
+      .exec('SELECT * FROM spom_watches WHERE active = 1')
+      .toArray();
+
+    const byCity = new Map();
+    for (const w of watches) {
+      const cid = String(w.city_id);
+      if (!byCity.has(cid)) {
+        byCity.set(cid, {
+          countryId: String(w.country_id || '1'),
+          stateId: String(w.state_id || ''),
+          stateName: w.state_name || '',
+          cityId: cid,
+          cityName: w.city_name || '',
+          allCentres: false,
+          centreIds: new Set(),
+        });
+      }
+      const entry = byCity.get(cid);
+      if (w.centre_id === 'ALL') {
+        entry.allCentres = true;
+      } else {
+        entry.centreIds.add(String(w.centre_id));
+      }
+    }
+
+    return Array.from(byCity.values()).map((g) => ({
+      countryId: g.countryId,
+      stateId: g.stateId,
+      stateName: g.stateName,
+      cityId: g.cityId,
+      cityName: g.cityName,
+      allCentres: g.allCentres,
+      centreIds: g.allCentres ? ['ALL'] : Array.from(g.centreIds),
+    }));
+  }
+
+  applySpomPollResults(centresByCity) {
+    const nowIso = new Date().toISOString();
+    const spomWatches = this.sql
+      .exec('SELECT * FROM spom_watches WHERE active = 1')
+      .toArray();
+    const snapshots = this.sql
+      .exec('SELECT snap_key, total_seats, slot_count, open_slot_count, first_seen_at FROM spom_snapshots')
+      .toArray();
+
+    const spomSnapshotsMap = new Map(snapshots.map((s) => [s.snap_key, s]));
+
+    const result = detectSpomEvents({
+      centresByCity,
+      spomWatches,
+      spomSnapshotsMap,
+      nowIso,
+    });
+
+    for (const s of result.snapshotUpdates) {
+      this.upsertSpomSnapshot(s);
+    }
+
+    for (const wid of result.seededWatchIds) {
+      this.sql.exec('UPDATE spom_watches SET seeded = 1 WHERE id = ?', wid);
+    }
+
+    const insertedEvents = [];
+    for (const ev of result.events) {
+      const displayBatch = `${ev.centreName} · ${ev.examDate}`;
+      const msg = `${ev.eventType}: ${ev.centreName} (${ev.cityName} · ${ev.examDate}) — ${ev.prevSeats !== null ? `${ev.prevSeats} -> ` : ''}${ev.newSeats} seats`;
+      const res = this.sql.exec(
+        `INSERT INTO alert_events (event_type, batch_no, pou_name, course_name, prev_seats, new_seats, message, matched_profiles_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING id`,
+        ev.eventType,
+        displayBatch,
+        `SPOM · ${ev.cityName || ''}`,
+        `SPOM Exam (${ev.slotCount || 0} slot${ev.slotCount === 1 ? '' : 's'})`,
         ev.prevSeats,
         ev.newSeats,
         msg,

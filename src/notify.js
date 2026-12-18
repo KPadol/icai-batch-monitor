@@ -1,5 +1,6 @@
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import { ICAI_URL } from './icai.js';
+import { SPOM_URL } from './spom.js';
 
 export function escapeTgHtml(s = '') {
   return String(s)
@@ -32,9 +33,80 @@ export function formatBatchDetailsLines(b) {
   return lines.join('\n');
 }
 
+export function formatSpomDetailsLines(ev) {
+  const city = ev.cityName || 'SPOM City';
+  const centre = ev.centreName || `Centre ${ev.centreId || ''}`;
+  const seats = Number(ev.newSeats ?? 0);
+  const prev = ev.prevSeats !== null && ev.prevSeats !== undefined ? Number(ev.prevSeats) : null;
+  const seatsLabel = prev !== null ? `${prev} → ${seats} seats` : `${seats} seats`;
+
+  const lines = [
+    `<b>Exam Date:</b> <code>${escapeTgHtml(ev.examDate || '-')}</code>`,
+    `<b>Available Seats:</b> <b>${escapeTgHtml(seatsLabel)}</b>`,
+    `<b>City:</b> ${escapeTgHtml(city)}${ev.stateName ? ` (${escapeTgHtml(ev.stateName)})` : ''}`,
+    `<b>Test Centre:</b> ${escapeTgHtml(centre)}`,
+  ];
+  if (ev.address) lines.push(`<b>Address:</b> ${escapeTgHtml(ev.address)}`);
+  if (Array.isArray(ev.timeSlots) && ev.timeSlots.length) {
+    const slotStr = ev.timeSlots
+      .map((s) => `${escapeTgHtml(s.timeSlot)}: <b>${s.availableSeats}</b>`)
+      .join(' · ');
+    lines.push(`<b>Time Slots:</b> ${slotStr}`);
+  } else if (ev.slotCount) {
+    lines.push(`<b>Slots on Date:</b> ${ev.openSlotCount ?? 0} open / ${ev.slotCount} total`);
+  }
+  return lines.join('\n');
+}
+
 export function formatAlertContent(event) {
   const seats = Number(event.newSeats ?? 0);
   const prev = event.prevSeats !== null && event.prevSeats !== undefined ? Number(event.prevSeats) : null;
+
+  if (String(event.eventType || '').startsWith('SPOM_')) {
+    const city = event.cityName || 'SPOM City';
+    const centre = event.centreName || 'Test Centre';
+    const dateStr = event.examDate || '';
+    let emoji = '📊';
+    let title = `SPOM Seats Updated (${prev} → ${seats}) — ${centre}`;
+    let body = `${city} • ${dateStr} • ${seats} seats available`;
+
+    if (event.eventType === 'SPOM_NEW_SLOT') {
+      emoji = '🗓️';
+      title = `SPOM Slot Opened (${seats} seats) — ${centre}`;
+      body = `${city} • ${dateStr} • ${seats} seats across ${event.slotCount || 1} slot(s)`;
+    } else if (event.eventType === 'SPOM_SEAT_REOPENED') {
+      emoji = '🚨';
+      title = `SPOM Seats Available (${seats} left) — ${centre}`;
+      body = `${city} • ${dateStr} went 0 → ${seats} seats!`;
+    } else if (event.eventType === 'SPOM_FULL') {
+      emoji = '🔒';
+      title = `SPOM Slot Full (0 seats) — ${centre}`;
+      body = `${city} • ${dateStr} at ${centre} is now full (0 seats).`;
+    }
+
+    const pushPayload = {
+      title,
+      body,
+      tag: `spom-${event.centreId}-${dateStr}`,
+      url: SPOM_URL,
+      eventType: event.eventType,
+      batchNo: `${centre} · ${dateStr}`,
+      pouName: city,
+      availableSeats: seats,
+      timestamp: event.createdAt,
+    };
+
+    const telegramHtml = [
+      `${emoji} <b>${escapeTgHtml(title)}</b>`,
+      '',
+      formatSpomDetailsLines(event),
+      '',
+      `🔗 <a href="${SPOM_URL}">Book SPOM Slot on ICAI Portal</a>`,
+    ].join('\n');
+
+    return { pushPayload, telegramHtml, title, body };
+  }
+
   const city = event.pouName || 'ICAI Center';
   const course = event.courseName || 'ICITSS / AICITSS';
 
@@ -284,7 +356,8 @@ export async function setTelegramCommands(botToken) {
       commands: [
         { command: 'start', description: 'Open main menu & active alert summary' },
         { command: 'watch', description: 'Find batches or monitor new launches in a city' },
-        { command: 'list', description: 'View or remove Currently Monitoring & City alerts' },
+        { command: 'spom', description: 'Monitor SPOM exam slots by city or test centre' },
+        { command: 'list', description: 'View or remove Currently Monitoring, City & SPOM alerts' },
         { command: 'stop', description: 'Pause all personal Telegram alerts' },
       ],
     }),
@@ -351,6 +424,44 @@ export function buildNtfyMessage(event, manageUrl = '', actionUrls = null) {
   const seats = Number(event.newSeats ?? 0);
   const prev = event.prevSeats !== null && event.prevSeats !== undefined ? Number(event.prevSeats) : null;
   const seatsText = prev !== null ? `${prev} -> ${seats} seats` : `${seats} seats`;
+
+  if (String(event.eventType || '').startsWith('SPOM_')) {
+    const lines = [
+      `Exam Date: ${event.examDate || '-'}`,
+      `Seats: ${seatsText}`,
+      `City: ${event.cityName || 'SPOM City'}`,
+      `Test Centre: ${event.centreName || ''}`,
+    ];
+    if (Array.isArray(event.timeSlots) && event.timeSlots.length) {
+      lines.push(`Time Slots: ${event.timeSlots.map((s) => `${s.timeSlot} (${s.availableSeats})`).join(', ')}`);
+    } else if (event.slotCount) {
+      lines.push(`Slots: ${event.openSlotCount ?? 0} open / ${event.slotCount} total`);
+    }
+    if (event.address) lines.push(`Address: ${event.address}`);
+
+    let priority = 3;
+    let tags = ['calendar'];
+    if (event.eventType === 'SPOM_SEAT_REOPENED') {
+      priority = 5;
+      tags = ['rotating_light'];
+    } else if (event.eventType === 'SPOM_NEW_SLOT') {
+      priority = 4;
+      tags = ['sparkles'];
+    } else if (event.eventType === 'SPOM_FULL') {
+      priority = 3;
+      tags = ['lock'];
+    }
+
+    return {
+      title,
+      message: lines.join('\n'),
+      priority,
+      tags,
+      click: SPOM_URL,
+      actions: buildNtfyActions({ manageUrl, actionUrls, preferManage: true }),
+    };
+  }
+
   const dates = event.fromDate
     ? `${event.fromDate}${event.toDate ? ` to ${event.toDate}` : ''}`
     : '';
@@ -390,6 +501,7 @@ export function buildNtfyMessage(event, manageUrl = '', actionUrls = null) {
 function formatSummaryLinesForNtfy(summary) {
   const pins = Array.isArray(summary?.pins) ? summary.pins : [];
   const watches = Array.isArray(summary?.watches) ? summary.watches : [];
+  const spomWatches = Array.isArray(summary?.spomWatches) ? summary.spomWatches : [];
   const lines = [];
 
   if (pins.length) {
@@ -414,6 +526,20 @@ function formatSummaryLinesForNtfy(summary) {
     if (watches.length > 5) lines.push(`• +${watches.length - 5} more city monitor(s)`);
   } else {
     lines.push('Monitoring Batches in City: None yet');
+  }
+
+  lines.push('');
+  if (spomWatches.length) {
+    lines.push(`SPOM Exam Monitors (${spomWatches.length}):`);
+    spomWatches.slice(0, 5).forEach((s) => {
+      const openInfo = s.open_dates_count > 0
+        ? `${s.total_open_seats} seats across ${s.open_dates_count} date(s)`
+        : 'no open seats right now';
+      lines.push(`• ${s.city_name} — ${s.centre_name} (${openInfo})`);
+    });
+    if (spomWatches.length > 5) lines.push(`• +${spomWatches.length - 5} more SPOM monitor(s)`);
+  } else {
+    lines.push('SPOM Exam Monitors: None yet');
   }
 
   return lines;
