@@ -89,9 +89,16 @@ npm run deploy
 npm run deploy:pages
 ```
 
-### SPOM Relay / India Sync (Required when `spmt.icai.org` blocks Cloudflare IPs)
+### SPOM India Relay on Vercel (`bom1` Mumbai)
 
-`spmt.icai.org` frequently drops connections from Cloudflare Workers' egress IPs. You can feed SPOM city catalogs and live 2-minute slot updates from an India IP (or an India HTTPS relay via `SPOM_PROXY_URL`):
+Because `spmt.icai.org` blocks Cloudflare Workers' egress IPs directly, deploy the lightweight relay in [`relay/`](./relay) pinned to Vercel Mumbai (`bom1`) and configure `SPOM_PROXY_URL` + `SPOM_PROXY_KEY` as secrets on the Cloudflare Worker:
+
+```bash
+npx wrangler secret put SPOM_PROXY_URL   # https://<your-relay>.vercel.app/api/spom
+npx wrangler secret put SPOM_PROXY_KEY
+```
+
+Alternatively, sync SPOM snapshots from any Indian IP via [`scripts/spom-sync.mjs`](./scripts/spom-sync.mjs):
 
 ```bash
 ADMIN_KEY=your_admin_key node scripts/spom-sync.mjs --seed --loop
@@ -120,7 +127,8 @@ To have Cloudflare automatically build and deploy on every push to `main`:
 │   └── vapid.js      # WebCrypto P-256 VAPID keypair helper (optional backend support)
 ├── public/           # Minimalist student dashboard, static assets & icons
 ├── pages/            # Cloudflare Pages config, build.mjs & /api/* Service Binding proxy
-├── scripts/          # India SPOM sync helper (scripts/spom-sync.mjs)
+├── relay/            # Vercel Mumbai (bom1) serverless SPOM proxy (api/spom.js, vercel.json)
+├── scripts/          # Optional local India SPOM sync helper (scripts/spom-sync.mjs)
 ├── tests/            # Node unit tests (npm test)
 ├── assets/           # Brand logos & social preview card
 └── .github/          # CI workflow, Dependabot, PR & issue templates

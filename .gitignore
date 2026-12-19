@@ -2,10 +2,12 @@
 node_modules/
 .pnp/
 
-# Build & Wrangler local state
+# Build & Wrangler / Vercel local state
 .wrangler/
 pages/.wrangler/
 pages/dist/
+.vercel/
+relay/.vercel/
 dist/
 build/
 coverage/
