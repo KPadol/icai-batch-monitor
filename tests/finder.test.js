@@ -13,7 +13,7 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
 });
-const { MonitorStore, dispatchPollEvents } = await import('../src/index.js').finally(() => hooks.deregister());
+const { MonitorStore, dispatchPollEvents, syncTelegramMenu } = await import('../src/index.js').finally(() => hooks.deregister());
 const { handleTelegramWebhook } = await import('../src/tgbot.js');
 
 test('batch searches exclude unlisted snapshots, including after an empty search', async t => {
@@ -151,4 +151,24 @@ test('alert buttons preserve the original message and cannot reactivate stopped 
   const count = calls.length;
   await run({ message: { chat: { type: 'group', id: -100 }, text: '/start' } });
   assert.equal(calls.length, count);
+});
+
+test('scheduled bot command refresh retries failures and stops after confirmation', async t => {
+  const meta = new Map();
+  const store = {
+    getMeta: key => meta.get(key),
+    setMeta: (key, value) => meta.set(key, value),
+    getTelegramRuntime: () => ({ botToken: 'mock' }),
+  };
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.ok(url.endsWith('/setMyCommands'));
+    const commands = JSON.parse(options.body).commands.map(entry => entry.command);
+    assert.deepEqual(commands, ['start', 'menu', 'watch', 'spom', 'list', 'help', 'stop']);
+    return Response.json({ ok: ++attempts > 1 });
+  });
+  await syncTelegramMenu(store, {});
+  await syncTelegramMenu(store, {});
+  await syncTelegramMenu(store, {});
+  assert.equal(attempts, 2);
 });

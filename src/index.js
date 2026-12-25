@@ -343,6 +343,17 @@ async function enrichSpomTimeSlots(spomEvents, maxLookups = 4) {
   }
 }
 
+// Refresh the menu once per revision, including bots configured before this release.
+export async function syncTelegramMenu(store, env) {
+  const key = 'tg_menu_revision';
+  const revision = 'private-alerts-v1';
+  if (await store.getMeta(key) === revision) return;
+  const tg = await store.getTelegramRuntime(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
+  if (tg.botToken && await setTelegramCommands(tg.botToken)) {
+    await store.setMeta(key, revision);
+  }
+}
+
 export async function runPollCycle(env) {
   const store = getStore(env);
   const plan = await store.getPollPlan();
@@ -1333,5 +1344,8 @@ export default {
 
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(runPollCycle(env));
+    ctx.waitUntil(syncTelegramMenu(getStore(env), env).catch(() => {
+      console.warn('Telegram command refresh failed. Will retry on the next poll.');
+    }));
   },
 };

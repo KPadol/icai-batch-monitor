@@ -547,6 +547,7 @@ export class MonitorStore extends DurableObject {
         defaultChatId: envDefaultChatId || storedDefaultChat,
         channelUrl: storedChannelUrl,
         linkedToProfile: Boolean(tgLinkedRow),
+        menuUpdated: this.getMeta('tg_menu_revision') === 'private-alerts-v1',
       },
       ntfy: {
         topic: ntfyRow?.topic || '',
