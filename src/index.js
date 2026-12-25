@@ -20,6 +20,9 @@ import {
   formatBatchDetailsLines,
   escapeTgHtml,
   matchesSubscriberScope,
+  isPrivateTelegramChat,
+  privateAlertRecipients,
+  telegramAlertButtons,
   sendWebPushAlert,
   sendTelegramMessage,
   checkChannelMembership,
@@ -33,6 +36,7 @@ import {
   sendNtfyAlert,
   sendNtfyNotice,
 } from './notify.js';
+import { displayDate, displayTime } from '../public/finder.js';
 import { handleTelegramWebhook } from './tgbot.js';
 import { MonitorStore } from './store.js';
 
@@ -109,14 +113,14 @@ function formatTelegramSummary(summary, originUrl) {
   if (summary.pins.length) {
     parts.push('\n📌 <b>Currently Monitoring (Seat Change Alerts)</b>');
     for (const p of summary.pins) {
-      const dates = p.from_date ? `${escapeTgHtml(p.from_date)}${p.to_date ? ` – ${escapeTgHtml(p.to_date)}` : ''}` : '';
+      const dates = p.from_date ? `${escapeTgHtml(displayDate(p.from_date))}${p.to_date ? ` – ${escapeTgHtml(displayDate(p.to_date))}` : ''}` : '';
       const loc = [
         p.pou_name ? escapeTgHtml(p.pou_name) : '',
         p.course_name ? escapeTgHtml(p.course_name) : '',
       ].filter(Boolean).join(' · ');
       const schedule = [
         dates ? `🗓 ${dates}` : '',
-        p.batch_time ? `⏰ ${escapeTgHtml(p.batch_time)}` : '',
+        p.batch_time ? `⏰ ${escapeTgHtml(displayTime(p.batch_time))}` : '',
         p.open_for ? escapeTgHtml(p.open_for) : '',
       ].filter(Boolean).join(' · ');
       parts.push(
@@ -128,7 +132,7 @@ function formatTelegramSummary(summary, originUrl) {
   }
 
   if (summary.watches.length) {
-    parts.push('\n🏙️ <b>Monitoring Batches in City (New Launch Alerts)</b>');
+    parts.push('\n🏙️ <b>Watching new batches</b>');
     for (const w of summary.watches) {
       parts.push(`• <b>${escapeTgHtml(w.pou_name)}</b> — Alerts when new ${escapeTgHtml(w.course_name)} batches open`);
     }
@@ -188,7 +192,7 @@ async function notifyProfileTelegram(store, env, profileId, htmlText) {
   const subs = await store.getTelegramSubscribersByProfile(profileId);
   if (!subs.length) return;
   await Promise.all(
-    subs.map(async (s) => {
+    subs.filter(s => isPrivateTelegramChat(s.chat_id)).map(async (s) => {
       if (tg.defaultChatId) {
         const mem = await checkChannelMembership(tg.botToken, tg.defaultChatId, s.chat_id);
         if (!mem.joined && (mem.status === 'left' || mem.status === 'kicked')) {
@@ -236,7 +240,7 @@ function buildPollGroupsFromItems(watches = [], pins = []) {
   }));
 }
 
-async function dispatchPollEvents(store, env, events) {
+export async function dispatchPollEvents(store, env, events) {
   if (!events.length) return;
   const vapidKeys = await store.getVapidKeys(
     env.VAPID_PUBLIC_KEY,
@@ -280,7 +284,7 @@ async function dispatchPollEvents(store, env, events) {
           actionToken: sub.action_token,
         }),
       }));
-    if (publicNtfyTopic && (tg.channelMode !== 'admin' || matchedSet.has('admin'))) {
+    if (publicNtfyTopic && (!tg.publicNtfyAdminOnly || matchedSet.has('admin'))) {
       ntfyTargets.push({ topic: publicNtfyTopic, manageUrl: publicOrigin, actionUrls: null });
     }
     for (const target of ntfyTargets) {
@@ -298,31 +302,18 @@ async function dispatchPollEvents(store, env, events) {
     }
 
     if (tg.botToken) {
-      const sentChats = new Set();
-      const targets = [];
-
-      if (tg.defaultChatId) {
-        const channelScope = tg.channelMode === 'admin'
-          ? { mode: 'profile' }
-          : { mode: 'all' };
-        targets.push({ chatId: tg.defaultChatId, profile_id: 'admin', scope: channelScope, isChannel: true });
-      }
-
-      for (const s of tg.subscribers) {
-        targets.push({ chatId: s.chat_id, profile_id: s.profile_id, scope: s.scope });
-      }
-
-      for (const t of targets) {
-        if (sentChats.has(t.chatId)) continue;
-        if (!matchesSubscriberScope(t.scope, ev, t.profile_id)) continue;
-        if (!t.isChannel && tg.defaultChatId) {
-          const mem = await checkChannelMembership(tg.botToken, tg.defaultChatId, t.chatId);
+      // The configured channel is used for membership checks only during delivery.
+      // Match profiles even if a legacy subscriber has a broad scope.
+      for (const chatId of privateAlertRecipients(tg.subscribers, matchedSet)) {
+        if (tg.defaultChatId) {
+          const mem = await checkChannelMembership(tg.botToken, tg.defaultChatId, chatId);
           if (!mem.joined && (mem.status === 'left' || mem.status === 'kicked')) {
             continue;
           }
         }
-        sentChats.add(t.chatId);
-        const res = await sendTelegramMessage(tg.botToken, t.chatId, telegramHtml);
+        const res = await sendTelegramMessage(tg.botToken, chatId, telegramHtml, {
+          reply_markup: telegramAlertButtons(ev),
+        });
         if (res.ok) tgSent++;
       }
     }
@@ -543,6 +534,7 @@ export default {
             courseId,
             batches: cached.batches,
             fromCache: true,
+            fresh: cached.fresh,
             fetchedAt: cached.cachedAt ? new Date(cached.cachedAt).toISOString() : null,
           });
         }
@@ -631,6 +623,7 @@ export default {
             centres: effectiveCached?.centres || [],
             allCentres: effectiveCached?.allCentres || [],
             fromCache: true,
+            fresh: Boolean(effectiveCached?.fresh),
             fetchedAt: effectiveCached?.fetchedAt || null,
           });
         }
@@ -771,7 +764,7 @@ export default {
         const openCentres = (initialCentres || []).filter((c) => c.totalSeats > 0);
         const totalOpenSeats = (initialCentres || []).reduce((acc, c) => acc + Number(c.totalSeats || 0), 0);
         const msgParts = [
-          '🗓️ <b>Added SPOM Exam Slot Monitor</b>',
+          '🗓️ <b>Watching SPOM dates</b>',
           `• <b>City:</b> ${escapeTgHtml(saved.city_name)}${saved.state_name ? ` (${escapeTgHtml(saved.state_name)})` : ''}`,
           `• <b>Test Centre:</b> ${escapeTgHtml(saved.centre_name)}`,
         ];
@@ -799,7 +792,7 @@ export default {
               store,
               env,
               profileId,
-              `🗑️ <b>Removed SPOM Exam Monitor</b>\n• <b>City:</b> ${escapeTgHtml(res.watch.city_name)}\n• <b>Centre:</b> ${escapeTgHtml(res.watch.centre_name)}`,
+              `🗑️ <b>SPOM watch removed</b>\n• <b>City:</b> ${escapeTgHtml(res.watch.city_name)}\n• <b>Centre:</b> ${escapeTgHtml(res.watch.centre_name)}`,
             ),
           );
         }
@@ -858,16 +851,16 @@ export default {
         const seededCount = initialBatches ? initialBatches.length : 0;
         const previewBatches = Array.isArray(initialBatches) ? initialBatches.slice(0, 8) : [];
         const watchMsgParts = [
-          '🏙️ <b>Monitoring Batches in City (New Launch Alerts)</b>',
+          '🏙️ <b>Watching new batches</b>',
           `• <b>City:</b> ${escapeTgHtml(saved.pou_name)} (${escapeTgHtml(saved.region_name)})`,
           `• <b>Course:</b> ${escapeTgHtml(saved.course_name)}`,
         ];
         if (previewBatches.length) {
           watchMsgParts.push(`\n<b>Current Batches (${seededCount}):</b>`);
           previewBatches.forEach((b, idx) => {
-            const dates = b.fromDate ? `${escapeTgHtml(b.fromDate)}${b.toDate ? ` to ${escapeTgHtml(b.toDate)}` : ''}` : '';
+            const dates = b.fromDate ? `${escapeTgHtml(displayDate(b.fromDate))}${b.toDate ? ` to ${escapeTgHtml(displayDate(b.toDate))}` : ''}` : '';
             const details = [
-              b.batchTime ? `Timing: ${escapeTgHtml(b.batchTime)}` : '',
+              b.batchTime ? `Timing: ${escapeTgHtml(displayTime(b.batchTime))}` : '',
               dates ? `Dates: ${dates}` : '',
               b.openFor ? escapeTgHtml(b.openFor) : '',
             ].filter(Boolean).join(' | ');
@@ -892,7 +885,7 @@ export default {
               store,
               env,
               profileId,
-              `🗑️ <b>Stopped Monitoring Batches in City</b>\n• <b>City:</b> ${escapeTgHtml(res.watch.pou_name)}\n• <b>Course:</b> ${escapeTgHtml(res.watch.course_name)}`,
+              `🗑️ <b>City watch removed</b>\n• <b>City:</b> ${escapeTgHtml(res.watch.pou_name)}\n• <b>Course:</b> ${escapeTgHtml(res.watch.course_name)}`,
             ),
           );
         }
@@ -914,9 +907,9 @@ export default {
             env,
             profileId,
             [
-              '📌 <b>Added to Currently Monitoring</b>',
+              '📌 <b>Watching batch seats</b>',
               '',
-              formatBatchDetailsLines({ ...saved, seatsLabel: `${saved.last_seats} seats` }),
+              formatBatchDetailsLines(saved),
               '',
               `🔗 <a href="${env.ICAI_URL || ICAI_URL}">Open ICAI Registration</a>`,
             ].join('\n'),
@@ -936,9 +929,9 @@ export default {
               env,
               profileId,
               [
-                '✖️ <b>Removed from Currently Monitoring</b>',
+                '✖️ <b>Batch watch removed</b>',
                 '',
-                formatBatchDetailsLines({ ...res.pin, seatsLabel: `${res.pin.last_seats} seats` }),
+                formatBatchDetailsLines(res.pin),
               ].join('\n'),
             ),
           );
@@ -958,7 +951,7 @@ export default {
           endpoint: sub.endpoint,
           p256dh: sub.keys.p256dh,
           auth: sub.keys.auth,
-          scope: body.scope || { mode: 'profile' },
+          scope: { mode: 'profile' },
           label: body.label || '',
         });
         if (body.explicit) {
@@ -1195,7 +1188,6 @@ export default {
           botUsername = info.username || '';
           try {
             await setTelegramWebhook(cleanToken, `${url.origin}/api/telegram/webhook`);
-            await setTelegramCommands(cleanToken);
           } catch {
             // Webhook setup may fail on localhost HTTP; still save token cleanly
           }
@@ -1206,21 +1198,24 @@ export default {
           botUsername,
           defaultChatId: body.defaultChatId !== undefined ? String(body.defaultChatId).trim() : undefined,
           channelUrl: body.channelUrl !== undefined ? String(body.channelUrl).trim() : undefined,
-          channelMode: body.channelMode !== undefined ? String(body.channelMode).trim() : undefined,
         });
 
-        return json({ ok: true, botUsername });
+        const runtime = await store.getTelegramRuntime(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
+        const commandsUpdated = await setTelegramCommands(runtime.botToken).catch(() => false);
+        return json({ ok: true, botUsername, commandsUpdated });
       }
 
       if (path === '/api/telegram/subscribers' && request.method === 'POST') {
         if (!isAuthorizedAdmin(request, env)) return adminForbidden(env);
         const body = await request.json();
-        if (!body.chatId) return json({ error: 'chatId required' }, 400);
+        if (!isPrivateTelegramChat(body.chatId)) {
+          return json({ error: 'A private Telegram user ID is required' }, 400);
+        }
         const saved = await store.registerTelegramSubscriber({
           chatId: String(body.chatId).trim(),
           profileId: sanitizeProfileId(body.profileId || 'default'),
           label: body.label || 'Student Chat',
-          scope: body.scope || { mode: 'profile' },
+          scope: { mode: 'profile' },
         });
         return json(saved);
       }
@@ -1242,7 +1237,7 @@ export default {
         const res = await sendTelegramMessage(
           tg.botToken,
           targetChat,
-          `✅ <b>ICAI Batch Monitor Connected!</b>\nInstant alerts for new ICAI batches & seat changes are active.\n<a href="${url.origin}">Open Dashboard</a>`,
+          `✅ <b>ICAI Batch Monitor Connected!</b>\nStudents receive batch and seat alerts in their private bot chats.\n<a href="${url.origin}">Open Dashboard</a>`,
         );
         return json(res, res.ok ? 200 : 502);
       }
@@ -1261,7 +1256,7 @@ export default {
         const welcomeHtml = [
           '📌 <b>Welcome to ICAI Batch &amp; SPOM Alerts!</b>',
           '',
-          'This channel &amp; bot monitor live ICITSS / AICITSS batches and SPOM Exam test centre slots every 2 minutes.',
+          'The bot checks ICITSS, AICITSS and SPOM availability every 2 minutes and sends alerts privately for your watchlist.',
           '',
           '🎯 <b>Want Personal Alerts Only for Your City, Batches &amp; SPOM Centres?</b>',
           '1. Stay joined to this channel.',
@@ -1275,6 +1270,8 @@ export default {
           '• /watch — Find ICITSS/AICITSS batches',
           '• /spom — Monitor SPOM exam slots by city or centre',
           '• /list — View or remove active alerts',
+          '• /menu — Open the main menu',
+          '• /help — How to use the bot',
           '• /stop — Pause personal alerts',
         ].join('\n');
 

@@ -315,8 +315,12 @@ export class MonitorStore extends DurableObject {
 
   getCachedBatches(regionId, pouId, courseId, maxAgeMs = 90000) {
     const cacheKey = `batch_cache_${regionId}:${pouId}:${courseId}`;
-    const tsRaw = this.getMeta(cacheKey);
-    const cachedAt = tsRaw ? Number(tsRaw) : 0;
+    // A search can return fewer batches than the historical snapshots used by the poller.
+    // Legacy timestamp-only entries cannot identify which batches were actually listed.
+    const raw = this.getMeta(cacheKey);
+    const cache = raw?.startsWith('{') ? JSON.parse(raw) : null;
+    const cachedAt = cache?.cachedAt || null;
+    const listed = cache ? new Set(cache.batchIds) : null;
 
     const rows = courseId === 'ALL'
       ? this.sql.exec(
@@ -340,8 +344,8 @@ export class MonitorStore extends DurableObject {
         ).toArray();
 
     return {
-      batches: rows,
-      cachedAt: cachedAt || null,
+      batches: listed ? rows.filter(row => listed.has(row.batchNo)) : rows,
+      cachedAt,
       fresh: Boolean(cachedAt && Date.now() - cachedAt <= maxAgeMs),
     };
   }
@@ -351,7 +355,10 @@ export class MonitorStore extends DurableObject {
     for (const b of batches) {
       this.upsertSnapshot({ ...b, regionId, pouId, courseId: b.courseId || courseId, nowIso });
     }
-    this.setMeta(`batch_cache_${regionId}:${pouId}:${courseId}`, String(Date.now()));
+    this.setMeta(`batch_cache_${regionId}:${pouId}:${courseId}`, JSON.stringify({
+      cachedAt: Date.now(),
+      batchIds: batches.map(batch => batch.batchNo),
+    }));
   }
 
   async getVapidKeys(envPub, envPriv, subject) {
@@ -514,7 +521,6 @@ export class MonitorStore extends DurableObject {
     const storedBotUser = this.getMeta('tg_bot_username') || '';
     const storedDefaultChat = this.getMeta('tg_default_chat_id') || '';
     const storedChannelUrl = this.getMeta('tg_channel_url') || '';
-    const channelMode = this.getMeta('tg_channel_mode') || 'all';
 
     const profileRow = this.sql
       .exec('SELECT handle, display_name FROM student_profiles WHERE profile_id = ? LIMIT 1', pid)
@@ -540,7 +546,6 @@ export class MonitorStore extends DurableObject {
         botUsername: storedBotUser,
         defaultChatId: envDefaultChatId || storedDefaultChat,
         channelUrl: storedChannelUrl,
-        channelMode,
         linkedToProfile: Boolean(tgLinkedRow),
       },
       ntfy: {
@@ -834,12 +839,11 @@ export class MonitorStore extends DurableObject {
       }));
   }
 
-  setTelegramConfig({ botToken, botUsername, defaultChatId, channelUrl, channelMode }) {
+  setTelegramConfig({ botToken, botUsername, defaultChatId, channelUrl }) {
     if (botToken !== undefined) this.setMeta('tg_bot_token', botToken);
     if (botUsername !== undefined) this.setMeta('tg_bot_username', botUsername);
     if (defaultChatId !== undefined) this.setMeta('tg_default_chat_id', defaultChatId);
     if (channelUrl !== undefined) this.setMeta('tg_channel_url', channelUrl);
-    if (channelMode !== undefined) this.setMeta('tg_channel_mode', channelMode);
     return { ok: true };
   }
 
@@ -848,11 +852,11 @@ export class MonitorStore extends DurableObject {
       botToken: envBotToken || this.getMeta('tg_bot_token') || '',
       botUsername: this.getMeta('tg_bot_username') || '',
       defaultChatId: envDefaultChatId || this.getMeta('tg_default_chat_id') || '',
-      channelMode: this.getMeta('tg_channel_mode') || 'all',
+      // Preserve the existing public ntfy topic setting independently of DM delivery.
+      publicNtfyAdminOnly: this.getMeta('tg_channel_mode') === 'admin',
       subscribers: this.sql
-        .exec('SELECT * FROM telegram_subscribers WHERE active = 1')
-        .toArray()
-        .map((r) => ({ ...r, scope: JSON.parse(r.scope_json || '{"mode":"profile"}') })),
+        .exec('SELECT chat_id, profile_id FROM telegram_subscribers WHERE active = 1')
+        .toArray(),
     };
   }
 
@@ -935,9 +939,10 @@ export class MonitorStore extends DurableObject {
     return { ok: true, chatId: String(chatId), profileId };
   }
 
-  getTelegramSubscriberByChatId(chatId) {
+  getTelegramSubscriberByChatId(chatId, includePaused = false) {
+    const activeOnly = includePaused ? '' : ' AND active = 1';
     return this.sql
-      .exec('SELECT * FROM telegram_subscribers WHERE chat_id = ? AND active = 1', String(chatId))
+      .exec('SELECT * FROM telegram_subscribers WHERE chat_id = ?' + activeOnly, String(chatId))
       .toArray()[0] || null;
   }
 
@@ -945,6 +950,10 @@ export class MonitorStore extends DurableObject {
     return this.sql
       .exec('SELECT * FROM telegram_subscribers WHERE profile_id = ? AND active = 1', String(profileId))
       .toArray();
+  }
+
+  pauseTelegramSubscriber(chatId) {
+    this.sql.exec('UPDATE telegram_subscribers SET active = 0 WHERE chat_id = ?', String(chatId));
   }
 
   removeTelegramSubscriber(chatId) {

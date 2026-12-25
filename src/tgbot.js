@@ -1,3 +1,4 @@
+import { displayDate, displayTime } from '../public/finder.js';
 import {
   COURSES,
   REGIONS,
@@ -75,7 +76,7 @@ export async function ensureTelegramProfile(store, chatId, userId, label, explic
     });
     return explicitProfileId;
   }
-  const existing = await store.getTelegramSubscriberByChatId(chatId);
+  const existing = await store.getTelegramSubscriberByChatId(chatId, true);
   if (existing?.profile_id) {
     await store.registerTelegramSubscriber({
       chatId,
@@ -99,20 +100,17 @@ function buildMainMenu(summary, originUrl, profileId) {
   const syncUrl = `${originUrl}/?p=${encodeURIComponent(profileId)}`;
   const spomCount = (summary.spomWatches || []).length;
   const text = [
-    '📡 <b>ICAI Batch &amp; SPOM Monitor</b>',
+    '📡 <b>ICAI Batch Monitor</b>',
     '',
-    `📌 <b>Currently Monitoring:</b> ${summary.pins.length} batch(es) <i>(seat alerts)</i>`,
-    `🏙️ <b>Monitoring Batches in City:</b> ${summary.watches.length} city rule(s) <i>(new batch alerts)</i>`,
-    `🗓️ <b>SPOM Exam Monitor:</b> ${spomCount} watch(es) <i>(slot open / available / full)</i>`,
+    `<b>Your watchlist</b> · ${summary.pins.length} batches · ${summary.watches.length} cities · ${spomCount} SPOM`,
     '',
-    'Choose an option below to set up or manage your alerts:',
+    'Watch a city for new batches or a batch for seat changes. For exams, choose SPOM.',
   ].join('\n');
 
   const keyboard = [
-    [{ text: '🔍 Find Batches & Set Alerts', callback_data: 'w:reg' }],
-    [{ text: '🗓️ SPOM Exam Slot Monitor (City / Centre)', callback_data: 's:st:0' }],
-    [{ text: `📋 My Monitors (${summary.pins.length + summary.watches.length + spomCount})`, callback_data: 'm:list' }],
-    [{ text: '🌐 Open Website Dashboard (Synced)', url: syncUrl }],
+    [{ text: '🔍 Find batches', callback_data: 'w:reg' }, { text: '📅 SPOM exams', callback_data: 's:st:0' }],
+    [{ text: `📋 My watchlist (${summary.pins.length + summary.watches.length + spomCount})`, callback_data: 'm:list' }],
+    [{ text: '🌐 Open synced website', url: syncUrl }],
   ];
   return { text, reply_markup: { inline_keyboard: keyboard } };
 }
@@ -189,23 +187,23 @@ function buildBatchesView({ regionId, pouId, pouName, courseId, batches, summary
     [
       {
         text: isWatchingCity
-          ? '✓ Monitoring New Batches in This City'
-          : '🔔 Alert Me for New Batches in This City',
+          ? '✓ Watching city · Tap to stop'
+          : '🔔 Watch city for new batches',
         callback_data: `w:addc:${regionId}:${pouId}:${courseId}`,
       },
     ],
   ];
 
   if (!batches.length) {
-    lines.push('<i>No batches listed right now. Tap "Alert Me for New Batches in This City" above to get notified the instant ICAI opens one!</i>');
+    lines.push('<i>No batches listed right now. Watch this city to get notified when a batch opens.</i>');
   } else {
     const shown = batches.slice(0, 8);
     shown.forEach((b, idx) => {
       const seats = Number(b.availableSeats ?? 0);
-      const dates = b.fromDate ? `${escapeTgHtml(b.fromDate)}${b.toDate ? ` – ${escapeTgHtml(b.toDate)}` : ''}` : '';
+      const dates = b.fromDate ? `${escapeTgHtml(displayDate(b.fromDate))}${b.toDate ? ` – ${escapeTgHtml(displayDate(b.toDate))}` : ''}` : '';
       const schedule = [
         dates ? `🗓 ${dates}` : '',
-        b.batchTime ? `⏰ ${escapeTgHtml(b.batchTime)}` : '',
+        b.batchTime ? `⏰ ${escapeTgHtml(displayTime(b.batchTime))}` : '',
         b.openFor ? escapeTgHtml(b.openFor) : '',
       ].filter(Boolean).join(' · ');
       lines.push(
@@ -215,8 +213,8 @@ function buildBatchesView({ regionId, pouId, pouName, courseId, batches, summary
       const pinned = pinnedSet.has(b.batchNo);
       keyboard.push([
         {
-          text: pinned ? `✓ Currently Monitoring ${b.batchNo} (${seats} seats)` : `📌 Monitor Seats: ${b.batchNo} (${seats} left)`,
-          callback_data: `w:pin:${regionId}:${pouId}:${courseId}:${idx}`,
+          text: pinned ? `✓ Watching ${idx + 1} · Tap to stop` : `📌 Watch batch ${idx + 1} · ${seats} seats`,
+          callback_data: `w:pin:${regionId}:${pouId}:${courseId}:${shortHash8(b.batchNo)}`,
         },
       ]);
     });
@@ -230,7 +228,7 @@ function buildBatchesView({ regionId, pouId, pouName, courseId, batches, summary
     { text: '⬅ Courses', callback_data: `w:crs:${regionId}:${pouId}` },
   ]);
   keyboard.push([
-    { text: '📋 Currently Monitoring', callback_data: 'm:list' },
+    { text: '📋 My watchlist', callback_data: 'm:list' },
     { text: '🏠 Main Menu', callback_data: 'm:home' },
   ]);
 
@@ -238,20 +236,20 @@ function buildBatchesView({ regionId, pouId, pouName, courseId, batches, summary
 }
 
 function buildListView(summary, originUrl, profileId) {
-  const parts = ['📋 <b>Your Active Alerts</b>'];
+  const parts = ['📋 <b>My watchlist</b>'];
   const keyboard = [];
 
   if (summary.pins.length) {
-    parts.push('\n📌 <b>Currently Monitoring (Seat Change Alerts)</b>');
+    parts.push('\n📌 <b>Batch seats</b>');
     for (const p of summary.pins) {
-      const dates = p.from_date ? `${escapeTgHtml(p.from_date)}${p.to_date ? ` – ${escapeTgHtml(p.to_date)}` : ''}` : '';
+      const dates = p.from_date ? `${escapeTgHtml(displayDate(p.from_date))}${p.to_date ? ` – ${escapeTgHtml(displayDate(p.to_date))}` : ''}` : '';
       const loc = [
         p.pou_name ? escapeTgHtml(p.pou_name) : '',
         p.course_name ? escapeTgHtml(p.course_name) : '',
       ].filter(Boolean).join(' · ');
       const schedule = [
         dates ? `🗓 ${dates}` : '',
-        p.batch_time ? `⏰ ${escapeTgHtml(p.batch_time)}` : '',
+        p.batch_time ? `⏰ ${escapeTgHtml(displayTime(p.batch_time))}` : '',
         p.open_for ? escapeTgHtml(p.open_for) : '',
       ].filter(Boolean).join(' · ');
       parts.push(
@@ -264,12 +262,10 @@ function buildListView(summary, originUrl, profileId) {
         },
       ]);
     }
-  } else {
-    parts.push('\n📌 <b>Currently Monitoring:</b> <i>No specific batches selected yet</i>');
   }
 
   if (summary.watches.length) {
-    parts.push('\n🏙️ <b>Monitoring Batches in City (New Launch Alerts)</b>');
+    parts.push('\n🏙️ <b>New batches by city</b>');
     for (const w of summary.watches) {
       parts.push(`• <b>${escapeTgHtml(w.pou_name)}</b> — Alerts when new ${escapeTgHtml(w.course_name)} batches open`);
       keyboard.push([
@@ -279,13 +275,11 @@ function buildListView(summary, originUrl, profileId) {
         },
       ]);
     }
-  } else {
-    parts.push('\n🏙️ <b>Monitoring Batches in City:</b> <i>No cities selected yet</i>');
   }
 
   const spomWatches = summary.spomWatches || [];
   if (spomWatches.length) {
-    parts.push('\n🗓️ <b>SPOM Exam Monitor (Slot Availability Alerts)</b>');
+    parts.push('\n🗓️ <b>SPOM exams</b>');
     for (const s of spomWatches) {
       const openInfo = s.open_dates_count > 0
         ? `<b>${s.total_open_seats} seats</b> across ${s.open_dates_count} date(s)`
@@ -298,13 +292,12 @@ function buildListView(summary, originUrl, profileId) {
         },
       ]);
     }
-  } else {
-    parts.push('\n🗓️ <b>SPOM Exam Monitor:</b> <i>No SPOM cities or centres selected yet</i>');
   }
 
+  if (!keyboard.length) parts.push('Your watchlist is empty. Choose a batch, city or SPOM centre to start.');
   keyboard.push([
-    { text: '🔍 Find Batches', callback_data: 'w:reg' },
-    { text: '🗓️ Add SPOM City', callback_data: 's:st:0' },
+    { text: '🔍 Find batches', callback_data: 'w:reg' },
+    { text: '📅 SPOM exams', callback_data: 's:st:0' },
   ]);
   keyboard.push([{ text: '🏠 Main Menu', callback_data: 'm:home' }]);
   keyboard.push([{ text: '🌐 Open Synced Website', url: `${originUrl}/?p=${encodeURIComponent(profileId)}` }]);
@@ -418,7 +411,7 @@ function buildSpomCentresView({ stateId, cityId, cityName, centres, summary }) {
     centres.slice(0, 8).forEach((c, idx) => {
       const openDates = (c.dates || []).filter((d) => d.totalSeats > 0);
       const datePreview = openDates.length
-        ? openDates.slice(0, 3).map((d) => `${d.date} (${d.totalSeats})`).join(', ')
+        ? openDates.slice(0, 3).map((d) => `${displayDate(d.date)} (${d.totalSeats})`).join(', ')
         : ((c.dates || []).length ? `${c.dates.length} full date(s)` : 'No dates listed');
       lines.push(
         `${idx + 1}. <b>${escapeTgHtml(c.centreName)}</b> — <b>${c.totalSeats} seats</b>\n   <i>${escapeTgHtml(datePreview)}</i>`,
@@ -440,7 +433,7 @@ function buildSpomCentresView({ stateId, cityId, cityName, centres, summary }) {
     { text: '⬅ Cities', callback_data: `s:ct:${stateId}:0` },
   ]);
   keyboard.push([
-    { text: '📋 My Monitors', callback_data: 'm:list' },
+    { text: '📋 My watchlist', callback_data: 'm:list' },
     { text: '🏠 Main Menu', callback_data: 'm:home' },
   ]);
 
@@ -465,11 +458,13 @@ export async function handleTelegramWebhook({
     const cb = update.callback_query;
     const userId = cb.from?.id;
     const chatId = String(cb.message?.chat?.id || userId || '');
-    const messageId = cb.message?.message_id;
-    const dataStr = String(cb.data || '');
+    // Alert buttons open a new view so the original seat alert stays in the chat.
+    const fromAlert = typeof cb.data === 'string' && cb.data.startsWith('a:');
+    const messageId = fromAlert ? null : cb.message?.message_id;
+    const dataStr = fromAlert ? cb.data.slice(2) : String(cb.data || '');
     const label = cb.from?.username || cb.from?.first_name || `Chat ${chatId}`;
 
-    if (!tg.botToken || !userId || !chatId) return;
+    if (!tg.botToken || !userId || cb.message?.chat?.type !== 'private' || chatId !== String(userId)) return;
 
     // Enforce channel membership first
     if (tg.defaultChatId) {
@@ -493,7 +488,12 @@ export async function handleTelegramWebhook({
       return;
     }
 
-    const pid = await ensureTelegramProfile(store, chatId, userId, label);
+    const subscriber = await store.getTelegramSubscriberByChatId(chatId);
+    if (!subscriber?.profile_id) {
+      await answerCallbackQuery(tg.botToken, cb.id, 'Send /start to resume alerts.', true);
+      return;
+    }
+    const pid = subscriber.profile_id;
 
     if (dataStr === 'm:home') {
       await answerCallbackQuery(tg.botToken, cb.id);
@@ -696,12 +696,12 @@ export async function handleTelegramWebhook({
     }
 
     if (dataStr.startsWith('w:pin:')) {
-      const [, , regionId, pouId, courseId, idxStr] = dataStr.split(':');
-      const idx = Number(idxStr);
+      const [, , regionId, pouId, courseId, batchHash] = dataStr.split(':');
+
       const pous = await getPousCached(store, regionId, icaiUrl);
       const pouName = pous.find((p) => p.id === pouId)?.name || `City ${pouId}`;
       const batches = await getBatchesCachedOrLive(store, regionId, pouId, courseId, icaiUrl, false);
-      const batch = batches[idx];
+      const batch = batches.find(b => shortHash8(b.batchNo) === batchHash);
 
       if (!batch) {
         await answerCallbackQuery(tg.botToken, cb.id, 'Batch list changed — refreshing…', true);
@@ -760,23 +760,41 @@ export async function handleTelegramWebhook({
     return;
   }
 
-  // 2. Handle Slash Commands (/start, /watch, /list, /stop)
-  const msg = update.message || update.channel_post;
-  if (!msg?.chat?.id || msg.chat.type === 'channel' || !tg.botToken) return;
+  // 2. Handle private chat commands
+  const msg = update.message;
+  if (!msg?.chat?.id || msg.chat.type !== 'private' || !tg.botToken) return;
+  if (msg.from?.id && msg.from.id !== msg.chat.id) return;
 
   const chatId = String(msg.chat.id);
   const userId = msg.from?.id || chatId;
   const text = String(msg.text || '').trim();
   const label = msg.chat.username || msg.chat.first_name || `Chat ${chatId}`;
 
-  if (text.startsWith('/stop')) {
-    await store.removeTelegramSubscriber(chatId);
-    await sendTelegramMessage(tg.botToken, chatId, '🔕 Unsubscribed from personal ICAI Batch Monitor alerts.\n\nSend /start anytime to reactivate.');
+  const command = text.split(/\s/, 1)[0].split('@')[0].toLowerCase();
+  if (command === '/stop') {
+    await store.pauseTelegramSubscriber(chatId);
+    await sendTelegramMessage(tg.botToken, chatId, '🔕 Telegram alerts paused. Your watchlist is saved.\nSend /start to resume.');
+    return;
+  }
+
+  if (command === '/help') {
+    await sendTelegramMessage(tg.botToken, chatId, [
+      '<b>ICAI Batch Monitor</b>',
+      '',
+      '/start — Activate alerts or link your website profile',
+      '/menu — Open the main menu',
+      '/watch — Choose a region, city and course. Watch a city for new batches or a batch for seat changes.',
+      '/spom — Watch an exam city or test centre',
+      '/list — Review or remove watches',
+      '/stop — Pause Telegram alerts. Send /start to resume.',
+      '',
+      'Use Check seats on an alert to refresh availability. Register through the ICAI portal.',
+    ].join('\n'));
     return;
   }
 
   // Extract optional deep-link profile param on /start (ignore reserved entry tags like "channel")
-  const rawStartParam = text.startsWith('/start') ? text.slice('/start'.length).trim() : '';
+  const rawStartParam = command === '/start' ? text.split(/\s+/, 2)[1] || '' : '';
   const validParam =
     rawStartParam &&
     !RESERVED_START_PARAMS.has(rawStartParam.toLowerCase()) &&
@@ -792,30 +810,41 @@ export async function handleTelegramWebhook({
     }
   }
 
-  const pid = await ensureTelegramProfile(store, chatId, userId, label, validParam);
+  const existing = command === '/start' ? null : await store.getTelegramSubscriberByChatId(chatId);
+  if (!existing?.profile_id && command !== '/start') {
+    await sendTelegramMessage(tg.botToken, chatId, 'Send /start to activate alerts or /help for instructions.');
+    return;
+  }
+  const pid = command === '/start'
+    ? await ensureTelegramProfile(store, chatId, userId, label, validParam)
+    : existing.profile_id;
 
-  if (text.startsWith('/watch')) {
+  if (command === '/watch') {
     const view = buildRegionsView();
     await sendTelegramMessage(tg.botToken, chatId, view.text, { reply_markup: view.reply_markup });
     return;
   }
 
-  if (text.startsWith('/spom')) {
+  if (command === '/spom') {
     const view = buildSpomStatesView(0);
     await sendTelegramMessage(tg.botToken, chatId, view.text, { reply_markup: view.reply_markup });
     return;
   }
 
-  if (text.startsWith('/list')) {
+  if (command === '/list') {
     const summary = await store.getProfileSummary(pid);
     const view = buildListView(summary, originUrl, pid);
     await sendTelegramMessage(tg.botToken, chatId, view.text, { reply_markup: view.reply_markup });
     return;
   }
 
-  // Default /start (or any text): show interactive menu + current summary if deep-linked
+  if (command !== '/start' && command !== '/menu') {
+    await sendTelegramMessage(tg.botToken, chatId, 'Use /menu to open your watchlist or /help for commands.');
+    return;
+  }
+  // /start and /menu show the interactive menu.
   const summary = await store.getProfileSummary(pid);
-  if (validParam && (summary.watches.length || summary.pins.length)) {
+  if (validParam && (summary.watches.length || summary.pins.length || summary.spomWatches?.length)) {
     await sendTelegramMessage(
       tg.botToken,
       chatId,

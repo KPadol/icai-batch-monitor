@@ -1,12 +1,12 @@
 {
   "name": "ICAI Batch Monitor",
   "short_name": "Batch Monitor",
-  "description": "Live ICITSS & AICITSS batch launch and seat availability monitor with instant Web Push and Telegram alerts.",
+  "description": "Find ICITSS, AICITSS and SPOM seats with Telegram and ntfy alerts.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#080c15",
-  "theme_color": "#0b1120",
+  "background_color": "#f5f8fa",
+  "theme_color": "#f5f8fa",
   "orientation": "portrait-primary",
   "icons": [
     {

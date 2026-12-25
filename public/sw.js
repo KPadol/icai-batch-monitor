@@ -1,9 +1,13 @@
-const CACHE_NAME = 'icai-batch-monitor-v20';
+const CACHE_NAME = 'icai-batch-monitor-v21';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
   '/app.js',
+  '/finder.js',
+  '/skyline.svg',
+  '/map.svg',
+  '/PlusJakartaSans-Latin.woff2',
   '/manifest.webmanifest',
   '/icon.svg',
   '/icon-192.png',
@@ -20,7 +24,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
+      Promise.all(keys.filter((k) => k.startsWith('icai-batch-monitor-') && k !== CACHE_NAME).map((k) => caches.delete(k))),
     ),
   );
   self.clients.claim();

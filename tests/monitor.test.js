@@ -253,8 +253,8 @@ test('generateVapidKeys works with @block65/webcrypto-web-push buildPushPayload'
     toDate: '22/01/2027',
     openFor: 'General',
   });
-  assert.match(lines, /Timing:.*8-0-AM to 2-0-PM/);
-  assert.match(lines, /Dates:.*04\/01\/2027 → 22\/01\/2027/);
+  assert.match(lines, /8:00 AM to 2:00 PM/);
+  assert.match(lines, /4 Jan 2027 – 22 Jan 2027/);
 
   const req = await buildPushPayload(
     { data: JSON.stringify(pushPayload), options: { ttl: 60, urgency: 'high' } },

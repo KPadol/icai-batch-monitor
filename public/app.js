@@ -1,3 +1,32 @@
+import { results, isoDay, displayDate, displayTime, calendarFile } from './finder.js';
+
+const byId = id => document.getElementById(id);
+const paths = {
+  help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 2.8q-1 .4-1 2M12 17h.01',
+  external: 'M14 4h6v6M20 4 10 14M10 5H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-5',
+  moon: 'M21 13A9 9 0 0 1 11 3a9.1 9.1 0 1 0 10 10Z',
+  sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.6 1.6m12.8 12.8L20 20M20 4l-1.6 1.6M4 20l1.6-1.6',
+  user: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-1a6 5 0 0 1 6-5h4a6 5 0 0 1 6 5v1',
+  cap: 'M1 9l11-5 11 5-11 5zM5 11v6q7 6 14 0v-6M22 10v6',
+  calendar: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M3 10h18M8 3v4M16 3v4M8 14h.01m4 0h.01m4 0h.01M8 17h.01m4 0h.01',
+  refresh: 'M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4m-1 5a8.5 8.5 0 0 1-14 3l-3-4',
+  map: 'M2 6l6-3 8 3 6-3v15l-6 3-8-3-6 3zM8 3v15M16 6v15',
+  pin: 'M20 10q0 5-8 12-8-7-8-12a8 8 0 1 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  book: 'M12 6q-4-3-10-2v14q6-1 10 2 4-3 10-2V4q-6-1-10 2v14',
+  plus: 'M12 5v14M5 12h14',
+  check: 'M4 13l5 5L20 6',
+  bookmark: 'M5 21V5q0-2 2-2h10q2 0 2 2v16l-7-5z',
+  bell: 'M3 17h18c-5-4 0-13-9-13S8 13 3 17M10 20q2 3 4 0M12 2v2',
+  plane: 'M22 3 2 11l7 2 3 7 2-4 5 4zM9 13l8-6-6 7 3 2',
+  phone: 'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M11 18h2',
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+  close: 'M6 6l12 12M6 18 18 6',
+};
+function icon(name) {
+  return `<svg class="icon icon-${name}" aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
+}
+document.querySelectorAll('[data-icon]').forEach(el => { el.outerHTML = icon(el.dataset.icon); });
+
 function getOrInitProfileId() {
   const params = new URLSearchParams(window.location.search);
   const fromUrl = params.get('p');
@@ -25,11 +54,9 @@ const state = {
   mode: 'batches',
   meta: null,
   dashboard: null,
-  pous: [],
+  pref: {},
   liveBatches: [],
   liveTargetKey: '',
-  spomCities: [],
-  spomCentres: [],
   spomLiveCentres: [],
   spomTargetKey: '',
   spomExpandedSlots: {},
@@ -108,7 +135,6 @@ const els = {
   tgTokenInput: document.getElementById('tg-token-input'),
   tgDefaultChatInput: document.getElementById('tg-default-chat-input'),
   tgChannelUrlInput: document.getElementById('tg-channel-url-input'),
-  tgChannelModeSelect: document.getElementById('tg-channel-mode-select'),
   tgTestBtn: document.getElementById('tg-test-btn'),
   tgPostWelcomeBtn: document.getElementById('tg-post-welcome-btn'),
   pollNowBtn: document.getElementById('poll-now-btn'),
@@ -141,7 +167,7 @@ async function api(path, options = {}) {
       ...(options.headers || {}),
     },
   });
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => { throw new Error('Service unavailable. Please retry.'); });
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
   }
@@ -174,6 +200,7 @@ function formatPlainAlert(a) {
 }
 
 function renderDashboard(data) {
+  const previous = state.dashboard;
   state.dashboard = data;
   const { stats, pins, watches, spomWatches = [], alerts, telegram, ntfy = {} } = data;
 
@@ -181,61 +208,47 @@ function renderDashboard(data) {
   els.countWatches.textContent = watches.length;
   els.countSpom.textContent = spomWatches.length;
   els.countAlerts.textContent = alerts.length;
+  byId('watchlist-count').textContent = pins.length + watches.length + spomWatches.length;
 
   if (data.profile?.handle) {
-    els.profileBtn.textContent = `@${data.profile.handle}`;
+    byId('profile-label').textContent = `@${data.profile.handle}`;
     els.profileBtn.classList.add('btn-pin-active');
     els.profileSignedInBox.hidden = false;
     els.profileAuthBox.hidden = true;
     els.profileHandleDisplay.textContent = `@${data.profile.handle}`;
     els.profileNameDisplay.textContent = data.profile.displayName || 'Synced across your devices';
   } else {
-    els.profileBtn.textContent = 'Profile / Sync';
+    byId('profile-label').textContent = 'Profile & sync';
     els.profileBtn.classList.remove('btn-pin-active');
     els.profileSignedInBox.hidden = true;
     els.profileAuthBox.hidden = false;
   }
 
-  els.lastCheckedLine.textContent = stats.lastPollAt
-    ? `Checked ${new Date(stats.lastPollAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-    : 'ICITSS · AICITSS';
+  const checked = stats.lastPollAt && new Date(stats.lastPollAt);
+  const stale = checked && Date.now() - checked.getTime() > 5 * 60000;
+  byId('live-pill').classList.toggle('warning', Boolean(stale || stats.lastPollStatus?.includes('error')));
+  byId('live-pill').textContent = stats.lastPollStatus?.includes('error') ? 'Partial check'
+    : stale ? 'Check delayed' : 'Checks every 2 min';
+  els.lastCheckedLine.textContent = checked ? 'Last checked ' + stamp(checked) : '';
 
-  const topicSeed = (data.profile?.handle || state.profileId)
-    .replace(/^(stu_|tg_|p_)/i, '')
-    .replace(/[^A-Za-z0-9]/g, '')
-    .toLowerCase();
-  const shortSlug = (topicSeed || 'alert1').slice(0, 6).padEnd(4, '0');
-  const defaultTopic = `icai-${shortSlug}`;
-  const activeTopic = ntfy.topic || defaultTopic;
-  if (document.activeElement !== els.ntfyTopicInput) {
-    els.ntfyTopicInput.value = activeTopic;
+  state.suggestedTopic ??= 'icai-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  if (els.ntfyModal.hidden) {
+    els.ntfyTopicInput.value = ntfy.topic || state.suggestedTopic;
+    els.ntfyOpenLink.href = 'https://ntfy.sh/' + encodeURIComponent(els.ntfyTopicInput.value);
   }
-  els.ntfyOpenLink.href = `https://ntfy.sh/${encodeURIComponent(activeTopic)}`;
+  els.ntfyBtn.disabled = false;
   els.ntfyBtn.classList.toggle('btn-pin-active', Boolean(ntfy.active));
-  els.ntfyBtn.textContent = ntfy.active ? 'ntfy Active ✓' : 'Phone Push (ntfy)';
+  els.ntfyBtn.querySelector('span').textContent = ntfy.active ? 'Push on ✓' : 'Phone push';
   els.ntfySaveBtn.textContent = ntfy.active ? 'Update Topic' : 'Enable Alerts';
   els.ntfyDisableBtn.hidden = !ntfy.active;
-
-  if (telegram.configured && telegram.botUsername) {
-    els.tgDmBtn.hidden = false;
+  els.tgDmBtn.hidden = !(telegram.configured && telegram.botUsername);
+  if (!els.tgDmBtn.hidden) {
     els.tgDmBtn.href = `https://t.me/${encodeURIComponent(telegram.botUsername)}?start=${encodeURIComponent(state.profileId)}`;
-    els.tgDmBtn.classList.toggle('is-active', Boolean(telegram.linkedToProfile));
-    els.tgDmLabel.textContent = telegram.linkedToProfile ? 'Telegram Linked ✓' : 'Get Telegram Alerts ↗';
-    if (telegram.linkedToProfile && ntfy.active) {
-      els.alertBarDesc.textContent = 'Telegram & ntfy alerts active — notified on batch launches & seat changes.';
-    } else if (telegram.linkedToProfile) {
-      els.alertBarDesc.textContent = 'Telegram bot linked — alerts will arrive for your monitored batches & cities.';
-    } else if (ntfy.active) {
-      els.alertBarDesc.textContent = `ntfy active (${ntfy.topic}) — mobile pings fire when batches or seats change.`;
-    } else {
-      els.alertBarDesc.textContent = 'Receive alerts on Telegram or free ntfy phone push only when batches or seats change.';
-    }
-  } else {
-    els.tgDmBtn.hidden = true;
-    els.alertBarDesc.textContent = ntfy.active
-      ? `ntfy active (${ntfy.topic}) — mobile pings fire when batches or seats change.`
-      : 'Use free ntfy phone push to get alerts only when batches or seats change.';
+    els.tgDmLabel.textContent = telegram.linkedToProfile ? 'Telegram ✓' : 'Telegram';
   }
+  const channels = [telegram.linkedToProfile && 'Telegram', ntfy.active && 'ntfy'].filter(Boolean);
+  els.alertBarDesc.textContent = channels.length ? 'Connected to ' + channels.join(' and ') + '. You’ll get alerts for your watchlist.'
+    : 'Get notified when new batches launch or seats open up.';
 
   if (telegram.defaultChatId && !els.tgDefaultChatInput.value) {
     els.tgDefaultChatInput.value = telegram.defaultChatId;
@@ -243,24 +256,25 @@ function renderDashboard(data) {
   if (telegram.channelUrl && !els.tgChannelUrlInput.value) {
     els.tgChannelUrlInput.value = telegram.channelUrl;
   }
-  if (telegram.channelMode && els.tgChannelModeSelect) {
-    els.tgChannelModeSelect.value = telegram.channelMode;
-  }
+
+  const listChanged = !previous || ['pins', 'watches', 'spomWatches', 'alerts']
+    .some(key => JSON.stringify(previous[key]) !== JSON.stringify(data[key]));
+  if (!listChanged) return;
 
   if (!pins.length) {
-    els.pinsList.innerHTML = '<li class="empty-item">No batches currently monitoring.</li>';
+    els.pinsList.innerHTML = emptyWatch('bookmark', 'No batches watched yet', 'Tap Watch on a batch to track seat changes.');
   } else {
-    els.pinsList.innerHTML = pins.map((p) => {
+    els.pinsList.innerHTML = pins.map((p, index) => {
       const seatClass = p.last_seats === 0 ? 'full' : p.last_seats <= 5 ? 'low' : 'open';
       const seatLabel = p.last_seats === 0 ? 'Full' : `${p.last_seats} left`;
       const dates = p.from_date && p.to_date
-        ? `${p.from_date} – ${p.to_date}`
+        ? `${displayDate(p.from_date)} – ${displayDate(p.to_date)}`
         : (p.from_date || p.to_date || '');
-      const schedule = [dates, p.batch_time].filter(Boolean).join(' · ');
+      const schedule = [dates, displayTime(p.batch_time)].filter(Boolean).join(' · ');
       return `
         <li class="clean-item">
           <div class="clean-item-main">
-            <span class="clean-item-title batch-code">${esc(p.batch_no)}</span>
+            <span class="clean-item-title batch-code"><button class="revisit" title="Check availability" data-revisit="pins" data-index="${index}">${esc(p.batch_no)} ↗</button></span>
             <span class="sub-line pin-meta">
               <span class="seat-badge seat-badge--${seatClass}">${esc(seatLabel)}</span>
               <span>· ${esc(p.pou_name)}${p.course_name ? ` (${esc(p.course_name)})` : ''}</span>
@@ -274,12 +288,12 @@ function renderDashboard(data) {
   }
 
   if (!watches.length) {
-    els.watchesList.innerHTML = '<li class="empty-item">No city monitors added yet.</li>';
+    els.watchesList.innerHTML = emptyWatch('pin', 'No cities watched yet', 'Choose a city and course, then tap Watch city.');
   } else {
-    els.watchesList.innerHTML = watches.map((w) => `
+    els.watchesList.innerHTML = watches.map((w, index) => `
       <li class="clean-item">
         <div class="clean-item-main">
-          <span class="clean-item-title">${esc(w.pou_name)}</span>
+          <span class="clean-item-title"><button class="revisit" title="Check availability" data-revisit="watches" data-index="${index}">${esc(w.pou_name)} ↗</button></span>
           <span class="sub-line">${esc(w.course_name)}</span>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-unwatch="${esc(w.id)}">Remove</button>
@@ -288,9 +302,9 @@ function renderDashboard(data) {
   }
 
   if (!spomWatches.length) {
-    els.spomWatchesList.innerHTML = '<li class="empty-item">No SPOM exam cities or centres monitored yet.</li>';
+    els.spomWatchesList.innerHTML = emptyWatch('calendar', 'No SPOM watches yet', 'Watch a test centre or city in SPOM exams.');
   } else {
-    els.spomWatchesList.innerHTML = spomWatches.map((s) => {
+    els.spomWatchesList.innerHTML = spomWatches.map((s, index) => {
       const seatClass = s.open_dates_count > 0 ? 'open' : 'full';
       const seatText = s.open_dates_count > 0
         ? `${s.total_open_seats} seats (${s.open_dates_count}d)`
@@ -298,7 +312,7 @@ function renderDashboard(data) {
       return `
         <li class="clean-item">
           <div class="clean-item-main">
-            <span class="clean-item-title">${esc(s.city_name)}${s.state_name ? ` · ${esc(s.state_name)}` : ''}</span>
+            <span class="clean-item-title"><button class="revisit" title="Check availability" data-revisit="spomWatches" data-index="${index}">${esc(s.city_name)} ↗</button>${s.state_name ? ` · ${esc(s.state_name)}` : ''}</span>
             <span class="sub-line pin-meta">
               <span class="seat-badge seat-badge--${seatClass}">${esc(seatText)}</span>
               <span>· ${esc(s.centre_name)}</span>
@@ -311,7 +325,7 @@ function renderDashboard(data) {
   }
 
   if (!alerts.length) {
-    els.alertsList.innerHTML = '<li class="empty-item">No updates yet.</li>';
+    els.alertsList.innerHTML = emptyWatch('bell', 'No updates yet', 'Seat and batch changes will appear here.');
   } else {
     const newestId = alerts[0].id;
     if (state.lastAlertId && newestId > state.lastAlertId) {
@@ -329,224 +343,334 @@ function renderDashboard(data) {
     `).join('');
   }
 
-  renderLiveBatchesTable();
+  renderResults();
 }
 
-function renderLiveBatchesTable() {
-  const batches = state.liveBatches;
-  if (!batches.length) {
-    els.batchesTbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No batches available for this selection.</td></tr>';
-    return;
-  }
-
-  const pinnedSet = new Set((state.dashboard?.pins || []).map((p) => p.batch_no));
-
-  els.batchesTbody.innerHTML = batches.map((b, idx) => {
-    const seats = Number(b.availableSeats ?? 0);
-    const seatClass = seats === 0 ? 'full' : seats <= 5 ? 'low' : 'open';
-    const seatText = seats === 0 ? 'Full (0)' : `${seats} left`;
-    const isPinned = pinnedSet.has(b.batchNo);
-
-    return `
-      <tr>
-        <td>
-          <div class="batch-code">${esc(b.batchNo)}</div>
-          <div class="sub-line">${esc(b.courseName)}</div>
-        </td>
-        <td><span class="seat-badge seat-badge--${seatClass}">${esc(seatText)}</span></td>
-        <td>
-          <div>${esc(b.fromDate)} – ${esc(b.toDate)}</div>
-          <div class="sub-line">${esc(b.batchTime)}</div>
-        </td>
-        <td>${esc(b.openFor)}</td>
-        <td class="th-right">
-          <button
-            type="button"
-            class="btn btn-sm ${isPinned ? 'btn-pin-active' : ''}"
-            data-toggle-pin-idx="${idx}"
-          >
-            ${isPinned ? 'Monitoring ✓' : 'Monitor'}
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join('');
+function stamp(value) {
+  const date = new Date(value);
+  const older = Date.now() - date.getTime() > 12 * 3600000;
+  return date.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit',
+    ...(older ? { day: 'numeric', month: 'short' } : {}),
+  }) + ' IST';
 }
 
-function renderSpomAvailabilityTable() {
-  const centres = state.spomLiveCentres || [];
-  if (!centres.length) {
-    els.spomTbody.innerHTML = `
-      <tr>
-        <td colspan="4" class="empty-cell">
-          No SPOM test centres found for this city. Click "+ Monitor SPOM" to be notified if ICAI adds any.
-        </td>
-      </tr>
-    `;
-    return;
-  }
+function emptyWatch(symbol, title, hint) {
+  return `<li class="empty-item"><span class="empty-icon">${icon(symbol)}</span><strong>${title}</strong><p>${hint}</p></li>`;
+}
 
-  const cityId = els.spomCitySelect.value;
-  const watchedSet = new Set((state.dashboard?.spomWatches || []).map((w) => `${w.city_id}:${w.centre_id}`));
+const openOnly = byId('open-only');
+const sort = byId('sort');
+const from = byId('from');
+const intro = byId('intro');
+const remember = byId('remember');
+const isExam = () => state.mode === 'spom';
+const cityField = () => isExam() ? els.spomCitySelect : els.pouSelect;
+const hasCity = () => Boolean(cityField().value);
+const selectedText = field => field.selectedOptions[0]?.textContent || '';
+const currentRows = () => isExam() ? state.spomLiveCentres : state.liveBatches;
+const prefKey = () => 'icai_finder_v1_' + state.profileId;
+let search;
+let slotRequest;
+let dashboardId = 0;
+let pendingWatch = false;
 
-  els.spomTbody.innerHTML = centres.map((c, idx) => {
-    const totalSeats = Number(c.totalSeats ?? 0);
-    const seatClass = totalSeats === 0 ? 'full' : totalSeats <= 5 ? 'low' : 'open';
-    const seatLabel = totalSeats === 0 ? 'Full (0)' : `${totalSeats} seats`;
-    const isWatched = watchedSet.has(`${cityId}:${c.centreId}`);
-    const dates = c.dates || [];
-
-    const dateHtml = dates.length
-      ? `<div class="spom-dates">${dates.slice(0, 12).map((d) => {
-          const pillCls = d.totalSeats > 0 ? 'spom-date-pill--open' : 'spom-date-pill--full';
-          return `<button type="button" class="spom-date-pill ${pillCls}" data-spom-date="${esc(d.date)}" data-spom-centre="${esc(c.centreId)}" title="Click to view time slots">${esc(d.date)} (${d.totalSeats})</button>`;
-        }).join('')}${dates.length > 12 ? `<span class="sub-line">+${dates.length - 12} more</span>` : ''}</div>`
-      : `<span class="sub-line">${esc(c.noSlotsMessage || 'No slots listed right now')}</span>`;
-
-    const expandedKeyPrefix = `${c.centreId}::`;
-    const expandedEntry = Object.entries(state.spomExpandedSlots).find(([k]) => k.startsWith(expandedKeyPrefix));
-    let slotDetailHtml = '';
-    if (expandedEntry) {
-      const [expKey, slots] = expandedEntry;
-      const expDate = expKey.slice(expandedKeyPrefix.length);
-      if (slots === 'loading') {
-        slotDetailHtml = `<div class="spom-timeslot-box">Loading time slots for ${esc(expDate)}…</div>`;
-      } else if (Array.isArray(slots) && slots.length) {
-        slotDetailHtml = `<div class="spom-timeslot-box"><strong>${esc(expDate)}:</strong> ${slots.map((s) => `<span>${esc(s.timeSlot)}: <strong>${s.availableSeats}</strong></span>`).join(' · ')}</div>`;
-      } else {
-        slotDetailHtml = `<div class="spom-timeslot-box">${esc(expDate)}: No slot timings returned.</div>`;
-      }
+function savePreference() {
+  if (!remember.checked) {
+    state.pref = {};
+    try {
+      localStorage.removeItem(prefKey());
+    } catch {
+      showToast('Could not clear the saved search. Check browser storage permissions.', true);
     }
-
-    return `
-      <tr>
-        <td>
-          <div class="clean-item-title">${esc(c.centreName)}</div>
-          ${c.address ? `<div class="sub-line">${esc(c.address)}</div>` : ''}
-        </td>
-        <td>
-          <span class="seat-badge seat-badge--${seatClass}">${esc(seatLabel)}</span>
-          ${dates.length ? `<div class="sub-line">${c.openSlotCount ?? c.availableDatesCount ?? 0}/${dates.length} dates open</div>` : ''}
-        </td>
-        <td>
-          ${dateHtml}
-          ${slotDetailHtml}
-        </td>
-        <td class="th-right">
-          <button
-            type="button"
-            class="btn btn-sm ${isWatched ? 'btn-pin-active' : ''}"
-            data-toggle-spom-idx="${idx}"
-          >
-            ${isWatched ? 'Monitoring ✓' : 'Monitor'}
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join('');
+    return;
+  }
+  const pref = state.pref;
+  pref.mode = state.mode;
+  if (hasCity()) {
+    pref[state.mode] = isExam()
+      ? { country: els.spomCountrySelect.value, state: els.spomStateSelect.value, city: cityField().value, centre: els.spomCentreSelect.value }
+      : { region: els.regionSelect.value, city: cityField().value, course: els.courseSelect.value };
+  } else if (!pref[state.mode] && pref[isExam() ? 'batches' : 'spom']) {
+    pref.mode = isExam() ? 'batches' : 'spom';
+  }
+  try {
+    localStorage.setItem(prefKey(), JSON.stringify(pref));
+  } catch {
+    remember.checked = false;
+    showToast('Could not save your search. Check browser storage permissions.', true);
+  }
 }
 
-function setMonitorMode(mode) {
-  state.mode = mode === 'spom' ? 'spom' : 'batches';
-  const isSpom = state.mode === 'spom';
+function options(field, items, label, value = '') {
+  field.replaceChildren(new Option(label, value), ...items.map(item => new Option(item.name, item.id)));
+  field.disabled = !items.length;
+}
 
-  els.modeBatchesBtn.classList.toggle('is-active', !isSpom);
-  els.modeBatchesBtn.setAttribute('aria-pressed', String(!isSpom));
-  els.modeSpomBtn.classList.toggle('is-active', isSpom);
-  els.modeSpomBtn.setAttribute('aria-pressed', String(isSpom));
+function resetResults() {
+  search?.abort();
+  search = new AbortController();
+  slotRequest?.abort();
+  state.liveTargetKey = '';
+  state.spomTargetKey = '';
+  state.liveBatches = [];
+  state.spomLiveCentres = [];
+  state.spomExpandedSlots = {};
+  state.loaded = false;
+  state.busy = false;
+  els.explorerMeta.textContent = '';
+  els.explorerLoader.hidden = els.statusLine.hidden = true;
+  els.batchesTbody.replaceChildren();
+  els.spomTbody.replaceChildren();
+  renderResults();
+  return search.signal;
+}
 
-  els.explorerForm.hidden = isSpom;
-  els.batchesTableWrap.hidden = isSpom;
-  els.spomForm.hidden = !isSpom;
-  els.spomTableWrap.hidden = !isSpom;
+function renderControls() {
+  const spom = isExam();
+  const city = cityField().value;
+  const centre = els.spomCentreSelect.value || 'ALL';
+  const watched = city && (spom
+    ? state.dashboard?.spomWatches?.some(w => String(w.city_id) === city && String(w.centre_id) === centre)
+    : state.dashboard?.watches.some(w => String(w.pou_id) === city && String(w.region_id) === els.regionSelect.value && String(w.course_id) === els.courseSelect.value));
+  const course = state.meta?.courses.find(c => String(c.id) === els.courseSelect.value);
+  els.courseSelect.title = course?.name || 'All courses';
+  els.spomCentreSelect.title = selectedText(els.spomCentreSelect);
+  const btn = spom ? els.watchSpomBtn : els.watchCityBtn;
+  btn.disabled = !city || pendingWatch || Boolean(watched) || !state.dashboard || state.busy;
+  const label = watched ? 'Watching' : spom && centre !== 'ALL' ? 'Watch centre' : 'Watch city';
+  btn.innerHTML = icon(watched ? 'check' : 'plus') + '<span>' + label + '</span>';
+  btn.title = watched ? 'Manage in My watchlist' : 'Track ' + (spom ? 'SPOM slots for this selection' : 'new batches for this city and course');
+  els.refreshBatchesBtn.disabled = !city || state.busy;
+  byId('clear').hidden = !openOnly.checked && !from.value && sort.value === 'soon';
+}
 
-  if (isSpom) {
-    els.portalLink.href = state.meta?.spomUrl || 'https://spmt.icai.org/ICAI/LoginAction_showSlotDetails.action';
-    els.portalLinkLabel.innerHTML = 'SPOM Portal <span class="sheen-shift" aria-hidden="true">↗</span>';
-    els.refreshBatchesBtn.disabled = !els.spomCitySelect.value;
-  } else {
-    els.portalLink.href = state.meta?.icaiUrl || 'https://www.icaionlineregistration.org/launchbatchdetail.aspx';
-    els.portalLinkLabel.innerHTML = 'ICAI Portal <span class="sheen-shift" aria-hidden="true">↗</span>';
-    els.refreshBatchesBtn.disabled = !(els.regionSelect.value && els.pouSelect.value);
+function renderIntro() {
+  const spom = isExam();
+  const parent = spom ? els.spomStateSelect : els.regionSelect;
+  const city = cityField();
+  const next = parent.value ? city : parent;
+  const title = parent.value ? 'Choose a city in ' + selectedText(parent) + (spom ? '' : ' region')
+    : spom ? 'Where will you take your exam?' : 'Where do you want to train?';
+  intro.querySelector('h2').textContent = title;
+  const failed = next.disabled && selectedText(next) === 'Try again';
+  intro.querySelector('p').textContent = failed ? 'Couldn’t load the list. Check your connection and try again.'
+    : parent.value ? 'Select a city above to check available seats.'
+    : spom ? 'Choose a state and city to explore SPOM exam dates.' : 'Select a region and city to see available batches.';
+  const shortcuts = byId('shortcuts');
+  shortcuts.replaceChildren();
+  if (failed) {
+    const retry = document.createElement('button');
+    retry.textContent = 'Try again';
+    retry.onclick = () => (next === els.spomStateSelect ? els.spomCountrySelect : parent).dispatchEvent(new Event('change'));
+    shortcuts.append(retry);
+  } else if (!parent.value && !spom) {
+    for (const region of state.meta?.regions || []) {
+      const btn = document.createElement('button');
+      btn.textContent = region.name;
+      btn.onclick = () => {
+        parent.value = region.id;
+        parent.dispatchEvent(new Event('change'));
+        parent.focus();
+      };
+      shortcuts.append(btn);
+    }
   }
+}
+
+function renderResults() {
+  renderControls();
+  const spom = isExam();
+  intro.hidden = hasCity();
+  if (!intro.hidden) renderIntro();
+  document.querySelector('.result-tools').hidden = !state.loaded || !currentRows().length;
+  els.batchesTableWrap.hidden = spom || !state.loaded;
+  els.spomTableWrap.hidden = !spom || !state.loaded;
+  if (!state.loaded) return;
+  const rows = currentRows();
+  const items = results(rows, spom, { openOnly: openOnly.checked, from: from.value, sort: sort.value });
+  const list = spom ? els.spomTbody : els.batchesTbody;
+  byId('shown-count').textContent = items.length < rows.length ? 'Showing ' + items.length + ' of ' + rows.length : '';
+  const active = document.activeElement;
+  const restore = list.contains(active) ? [...list.querySelectorAll('button')].indexOf(active) : -1;
+  if (!items.length) {
+    list.innerHTML = rows.length
+      ? emptyWatch('calendar', 'No matches', 'Reset the filters to see all results.')
+      : emptyWatch('bell', 'Nothing listed yet', 'Watch this city to hear about new openings.');
+  } else {
+    list.innerHTML = items.map(spom ? centreRow : batchRow).join('');
+  }
+  if (restore >= 0) list.querySelectorAll('button')[restore]?.focus({ preventScroll: true });
+}
+
+function seatBadge(seats) {
+  const type = !seats ? 'full' : seats <= 5 ? 'low' : 'open';
+  return `<span class="seat-badge seat-badge--${type}">${seats ? seats + (seats === 1 ? ' seat' : ' seats') : 'Full'}</span>`;
+}
+
+function watchButton(index, watched, attr, name) {
+  return `<button class="btn btn-sm ${watched ? 'btn-pin-active' : ''}" data-toggle-${attr}-idx="${index}"
+    aria-pressed="${watched}" aria-label="${watched ? 'Stop watching' : 'Watch'} ${esc(name)}" ${state.dashboard ? '' : 'disabled'}>
+    ${icon(watched ? 'check' : 'bookmark')}${watched ? 'Watching' : 'Watch'}</button>`;
+}
+
+function batchRow({ index, seats }) {
+  const b = state.liveBatches[index];
+  const pinned = state.dashboard?.pins.some(p => p.batch_no === b.batchNo);
+  const dates = [b.fromDate, b.toDate].filter(Boolean).map(displayDate).join(' – ');
+  return `<li>
+    <div class="row-title"><strong>${esc(b.courseName || b.batchNo)}</strong>${seatBadge(seats)}</div>
+    <p>${esc(b.batchNo)} · ${esc(b.openFor)}</p>
+    <div class="schedule">${icon('calendar')}${esc(dates)} ${b.batchTime ? icon('clock') + esc(displayTime(b.batchTime)) : ''}</div>
+    <div class="row-actions">${isoDay(b.fromDate) ? '<button data-calendar="' + index + '">Add to calendar</button>' : ''}
+    ${watchButton(index, pinned, 'pin', b.batchNo)}</div>
+  </li>`;
+}
+
+function centreRow({ index, dates, seats }) {
+  const c = state.spomLiveCentres[index];
+  const watched = state.dashboard?.spomWatches?.some(w => String(w.city_id) === cityField().value && String(w.centre_id) === String(c.centreId));
+  let details = '';
+  const buttons = dates.map(d => {
+    const slots = state.spomExpandedSlots[c.centreId + '::' + d.date];
+    if (slots) {
+      const text = slots === 'loading' ? 'Loading times…' : slots.length
+        ? slots.map(s => esc(s.timeSlot) + ' · ' + esc(s.availableSeats) + ' seats').join('<br>')
+        : 'No times listed.';
+      details = `<div class="slot-box" role="status"><strong>${esc(displayDate(d.date))}</strong><br>${text}
+        <button data-exam-calendar="${index}" data-day="${esc(d.date)}">Add date to calendar</button></div>`;
+    }
+    return `<button class="date-pill ${d.totalSeats ? 'available' : ''}" aria-expanded="${Boolean(slots)}"
+      data-spom-date="${esc(d.date)}" data-spom-centre="${esc(c.centreId)}">${esc(displayDate(d.date))} · ${Number(d.totalSeats) || 'Full'}</button>`;
+  }).join('');
+  return `<li><div class="row-title"><strong>${esc(c.centreName)}</strong>${seatBadge(seats)}</div>
+    <p>${esc(c.address)}</p>
+    <div class="dates">${buttons || esc(c.noSlotsMessage || 'No dates listed')}</div>${details}
+    <div class="row-actions"><span>${dates.length ? 'Select a date for times' : ''}</span>${watchButton(index, watched, 'spom', c.centreName)}</div>
+  </li>`;
+}
+
+function downloadCalendar(btn) {
+  const b = state.liveBatches[Number(btn.dataset.calendar)];
+  const c = state.spomLiveCentres[Number(btn.dataset.examCalendar)];
+  const file = calendarFile(b ? {
+    start: b.fromDate, end: b.toDate, id: b.batchNo, title: b.courseName || b.batchNo,
+    location: b.pouName || selectedText(cityField()), note: [b.batchNo, displayTime(b.batchTime)].join(' · '),
+  } : {
+    start: btn.dataset.day, id: 'spom-' + c.centreId, title: 'SPOM · ' + c.centreName,
+    location: c.address || c.centreName, note: 'Possible exam date. Check your confirmed time slot.',
+  });
+  if (!file) return showToast('Unable to read this date. Confirm it on the ICAI portal.', true);
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([file], { type: 'text/calendar;charset=utf-8' }));
+  link.download = b ? 'training-batch.ics' : 'spom-date.ics';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 async function refreshDashboard() {
+  const request = ++dashboardId;
   const data = await api('/api/state');
+  if (request !== dashboardId) return;
   renderDashboard(data);
+  if (state.meta) byId('connection').hidden = true;
 }
 
-async function loadPousForRegion(regionId) {
-  const cacheKey = `icai_pous_v1_${regionId}`;
-  try {
-    const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
-    if (cached && Date.now() - cached.ts < 86400000 && Array.isArray(cached.pous) && cached.pous.length) {
-      state.pous = cached.pous;
-      els.pouSelect.innerHTML = '<option value="">Select city…</option>' +
-        state.pous.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
-      els.pouSelect.disabled = false;
-      return;
-    }
-  } catch {
-    // Ignore
+async function loadOptions(field, path, key, label, signal) {
+  const cacheKey = 'icai_options_' + path;
+  if (key === 'states' && els.spomCountrySelect.value === '1' && state.meta?.spomIndiaStates?.length) {
+    options(field, state.meta.spomIndiaStates, label);
+    return;
   }
-
-  els.pouSelect.disabled = true;
-  els.refreshBatchesBtn.disabled = true;
-  els.watchCityBtn.disabled = true;
-  els.pouSelect.innerHTML = '<option value="">Loading…</option>';
+  options(field, [], 'Loading…');
   try {
-    const data = await api(`/api/icai/pous?region=${encodeURIComponent(regionId)}`);
-    state.pous = data.pous || [];
-    try {
-      localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), pous: state.pous }));
-    } catch {
-      // Ignore
+    let cached;
+    try { cached = JSON.parse(localStorage.getItem(cacheKey)); } catch {}
+    let items = cached?.items;
+    if (!(items?.length && Date.now() - cached.ts < 86400000)) {
+      items = (await api(path, { signal }))[key];
+      if (signal.aborted) return;
+      try { localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items })); } catch {}
     }
-    els.pouSelect.innerHTML = '<option value="">Select city…</option>' +
-      state.pous.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
-    els.pouSelect.disabled = false;
+    options(field, items, items.length ? label : 'None listed');
   } catch (err) {
-    els.pouSelect.innerHTML = '<option value="">Failed to load</option>';
+    if (signal.aborted) return;
+    options(field, [], 'Try again');
     showToast(err.message, true);
   }
+  renderIntro();
 }
 
-async function fetchLiveBatches(force = false) {
-  const regionId = els.regionSelect.value;
-  const pouId = els.pouSelect.value;
-  const courseId = els.courseSelect.value;
-  if (!regionId || !pouId) return;
-
-  const pouName = els.pouSelect.options[els.pouSelect.selectedIndex]?.textContent || pouId;
-  const qs = `region=${encodeURIComponent(regionId)}&pou=${encodeURIComponent(pouId)}&course=${encodeURIComponent(courseId)}`;
-  state.liveTargetKey = `${regionId}:${pouId}:${courseId}`;
-  els.statusLine.hidden = false;
-
-  try {
-    const cached = await api(`/api/icai/batches?${qs}&cacheOnly=1`);
-    if (cached.batches && cached.batches.length) {
-      state.liveBatches = cached.batches;
-      els.explorerMeta.textContent = `${state.liveBatches.length} batch(es) · ${pouName}`;
-      renderLiveBatchesTable();
-    }
-  } catch {
-    // Non-fatal
+function fillCentres(data, id) {
+  if (!data.allCentres?.length) return;
+  const choices = data.allCentres.slice();
+  if (id !== 'ALL' && !choices.some(c => String(c.id) === id)) {
+    choices.push({ id, name: 'Saved centre (unlisted)' });
   }
+  options(els.spomCentreSelect, choices, 'All centres', 'ALL');
+  els.spomCentreSelect.value = id;
+}
 
-  els.explorerLoader.hidden = false;
-  els.refreshBatchesBtn.disabled = true;
+async function fetchResults(force = false, savedCentre = '') {
+  if (!hasCity()) return;
+  const spom = isExam();
+  const city = cityField().value;
+  const centre = savedCentre || els.spomCentreSelect.value || 'ALL';
+  const region = els.regionSelect.value;
+  const course = els.courseSelect.value;
+  const path = spom
+    ? '/api/spom/availability?' + new URLSearchParams({ country: els.spomCountrySelect.value, state: els.spomStateSelect.value, city, centre })
+    : '/api/icai/batches?' + new URLSearchParams({ region, pou: city, course });
+  const key = spom ? city + ':' + centre : [region, city, course].join(':');
+  const signal = force && state.loaded ? search.signal : resetResults();
+  if (force) {
+    slotRequest?.abort();
+    state.spomExpandedSlots = {};
+    state.liveTargetKey = state.spomTargetKey = '';
+  }
+  state.busy = true;
+  renderControls();
+  els.statusLine.hidden = els.explorerLoader.hidden = false;
+  if (savedCentre && savedCentre !== 'ALL') {
+    options(els.spomCentreSelect, [{ id: centre, name: 'Saved centre' }], 'All centres', 'ALL');
+    els.spomCentreSelect.value = centre;
+  }
+  if (remember.checked) savePreference();
+  function display(data, cached) {
+    if (spom) {
+      fillCentres(data, centre);
+      state.spomLiveCentres = data.centres || [];
+      if (!cached && !data.stale) state.spomTargetKey = key;
+    } else {
+      state.liveBatches = data.batches || [];
+      if (!cached) state.liveTargetKey = key;
+    }
+    const count = currentRows().length;
+    const label = spom ? (count === 1 ? 'centre' : 'centres') : (count === 1 ? 'batch' : 'batches');
+    const source = data.stale || cached ? 'Older data · ' : data.fromCache ? 'Cached · ' : '';
+    els.explorerMeta.textContent = source + count + ' ' + label + (data.fetchedAt ? ' · ' + stamp(data.fetchedAt) : '');
+    state.loaded = true;
+    renderResults();
+  }
   try {
-    const data = await api(`/api/icai/batches?${qs}${force ? '&force=1' : ''}`);
-    state.liveBatches = data.batches || [];
-    const ts = data.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'just now';
-    els.explorerMeta.textContent = `${state.liveBatches.length} batch(es) · ${pouName} · ${ts}`;
-    renderLiveBatchesTable();
+    if (!force) {
+      const cached = await api(path + '&cacheOnly=1', { signal }).catch(() => null);
+      if (signal.aborted) return;
+      if (cached?.fresh) return display(cached, false);
+      if (cached?.fetchedAt && cached[spom ? 'centres' : 'batches']?.length) display(cached, true);
+    }
+    const data = await api(path + (force ? '&force=1' : ''), { signal });
+    if (!signal.aborted) display(data, false);
   } catch (err) {
+    if (signal.aborted) return;
+    els.explorerMeta.textContent = state.loaded ? 'Refresh failed. Showing earlier results.' : 'Couldn’t load seats. Use Refresh to retry.';
     showToast(err.message, true);
   } finally {
-    els.explorerLoader.hidden = true;
-    els.refreshBatchesBtn.disabled = false;
+    if (!signal.aborted) {
+      state.busy = false;
+      els.explorerLoader.hidden = true;
+      renderControls();
+    }
   }
 }
 
@@ -556,10 +680,11 @@ async function watchCurrentCityCourse() {
   const pouId = els.pouSelect.value;
   const pouName = els.pouSelect.options[els.pouSelect.selectedIndex]?.textContent || pouId;
   const courseId = els.courseSelect.value;
-  const courseName = els.courseSelect.options[els.courseSelect.selectedIndex]?.textContent || courseId;
+  const courseName = state.meta.courses.find(c => String(c.id) === courseId)?.name || 'All Courses';
   const targetKey = `${regionId}:${pouId}:${courseId}`;
 
-  els.watchCityBtn.disabled = true;
+  pendingWatch = true;
+  renderControls();
   try {
     const initialBatches = state.liveTargetKey === targetKey && state.liveBatches.length
       ? state.liveBatches
@@ -569,121 +694,13 @@ async function watchCurrentCityCourse() {
       body: JSON.stringify({ profileId: state.profileId, regionId, regionName, pouId, pouName, courseId, courseName, initialBatches }),
     });
     await refreshDashboard();
+    byId("tab-cities").click();
     showToast(`Monitoring new batches in ${pouName}.`);
   } catch (err) {
     showToast(err.message, true);
   } finally {
-    els.watchCityBtn.disabled = false;
-  }
-}
-
-async function loadSpomStatesForCountry(countryId) {
-  if (String(countryId) === '1' && Array.isArray(state.meta?.spomIndiaStates)) {
-    els.spomStateSelect.innerHTML = '<option value="">Select state…</option>' +
-      state.meta.spomIndiaStates.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
-    els.spomStateSelect.disabled = false;
-    return;
-  }
-  els.spomStateSelect.disabled = true;
-  els.spomStateSelect.innerHTML = '<option value="">Loading…</option>';
-  try {
-    const data = await api(`/api/spom/states?country=${encodeURIComponent(countryId)}`);
-    els.spomStateSelect.innerHTML = '<option value="">Select state…</option>' +
-      (data.states || []).map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
-    els.spomStateSelect.disabled = false;
-  } catch (err) {
-    els.spomStateSelect.innerHTML = '<option value="">Failed to load</option>';
-    showToast(err.message, true);
-  }
-}
-
-async function loadSpomCitiesForState(stateId) {
-  els.spomCitySelect.disabled = true;
-  els.spomCentreSelect.disabled = true;
-  els.spomCentreSelect.innerHTML = '<option value="ALL">All Test Centres</option>';
-  els.watchSpomBtn.disabled = true;
-  els.refreshBatchesBtn.disabled = true;
-
-  const cacheKey = `spom_cities_v1_${stateId}`;
-  try {
-    const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
-    if (cached && Date.now() - cached.ts < 86400000 && Array.isArray(cached.cities) && cached.cities.length) {
-      state.spomCities = cached.cities;
-      els.spomCitySelect.innerHTML = '<option value="">Select city…</option>' +
-        state.spomCities.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-      els.spomCitySelect.disabled = false;
-      return;
-    }
-  } catch {
-    // Ignore
-  }
-
-  els.spomCitySelect.innerHTML = '<option value="">Loading cities…</option>';
-  try {
-    const data = await api(`/api/spom/cities?state=${encodeURIComponent(stateId)}`);
-    state.spomCities = data.cities || [];
-    localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), cities: state.spomCities }));
-    els.spomCitySelect.innerHTML = '<option value="">Select city…</option>' +
-      state.spomCities.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-    els.spomCitySelect.disabled = false;
-  } catch (err) {
-    els.spomCitySelect.innerHTML = '<option value="">Failed to load</option>';
-    showToast(err.message, true);
-  }
-}
-
-async function fetchSpomAvailability(force = false) {
-  const countryId = els.spomCountrySelect.value || '1';
-  const stateId = els.spomStateSelect.value;
-  const cityId = els.spomCitySelect.value;
-  const centreId = els.spomCentreSelect.value || 'ALL';
-  if (!stateId || !cityId) return;
-
-  const cityName = els.spomCitySelect.options[els.spomCitySelect.selectedIndex]?.textContent || cityId;
-  const qs = `country=${encodeURIComponent(countryId)}&state=${encodeURIComponent(stateId)}&city=${encodeURIComponent(cityId)}&centre=${encodeURIComponent(centreId)}`;
-  state.spomTargetKey = `${cityId}:${centreId}`;
-  state.spomExpandedSlots = {};
-  els.statusLine.hidden = false;
-
-  const fillCentreDropdown = (allCentres) => {
-    if (!Array.isArray(allCentres) || !allCentres.length) return;
-    state.spomCentres = allCentres;
-    const prev = els.spomCentreSelect.value || 'ALL';
-    els.spomCentreSelect.innerHTML = '<option value="ALL">All Test Centres</option>' +
-      allCentres.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-    if ([...els.spomCentreSelect.options].some((o) => o.value === prev)) {
-      els.spomCentreSelect.value = prev;
-    }
-    els.spomCentreSelect.disabled = false;
-  };
-
-  try {
-    const cached = await api(`/api/spom/availability?${qs}&cacheOnly=1`);
-    fillCentreDropdown(cached.allCentres);
-    if (cached.centres && cached.centres.length) {
-      state.spomLiveCentres = cached.centres;
-      els.explorerMeta.textContent = `SPOM · ${cached.centres.length} centre(s) · ${cityName}`;
-      renderSpomAvailabilityTable();
-    }
-  } catch {
-    // Non-fatal
-  }
-
-  els.explorerLoader.hidden = false;
-  els.refreshBatchesBtn.disabled = true;
-  try {
-    const data = await api(`/api/spom/availability?${qs}${force ? '&force=1' : ''}`);
-    fillCentreDropdown(data.allCentres);
-    state.spomLiveCentres = data.centres || [];
-    const totalSeats = state.spomLiveCentres.reduce((acc, c) => acc + Number(c.totalSeats || 0), 0);
-    const ts = data.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'just now';
-    els.explorerMeta.textContent = `SPOM · ${state.spomLiveCentres.length} centre(s) · ${totalSeats} open seats · ${cityName} · ${ts}`;
-    renderSpomAvailabilityTable();
-  } catch (err) {
-    showToast(err.message, true);
-  } finally {
-    els.explorerLoader.hidden = true;
-    els.refreshBatchesBtn.disabled = false;
+    pendingWatch = false;
+    renderControls();
   }
 }
 
@@ -697,7 +714,8 @@ async function watchCurrentSpom() {
   const centreId = els.spomCentreSelect.value || 'ALL';
   const centreName = els.spomCentreSelect.options[els.spomCentreSelect.selectedIndex]?.textContent || 'All Test Centres';
 
-  els.watchSpomBtn.disabled = true;
+  pendingWatch = true;
+  renderControls();
   try {
     const targetKey = `${cityId}:${centreId}`;
     const initialCentres = state.spomTargetKey === targetKey && state.spomLiveCentres.length
@@ -719,12 +737,13 @@ async function watchCurrentSpom() {
       }),
     });
     await refreshDashboard();
-    renderSpomAvailabilityTable();
+    byId('tab-spom').click();
     showToast(`Monitoring SPOM slots for ${centreId === 'ALL' ? cityName : centreName}.`);
   } catch (err) {
     showToast(err.message, true);
   } finally {
-    els.watchSpomBtn.disabled = false;
+    pendingWatch = false;
+    renderControls();
   }
 }
 
@@ -802,111 +821,199 @@ async function copySyncLink() {
   }
 }
 
+function clearFilters() {
+  openOnly.checked = false;
+  from.value = '';
+  sort.value = 'soon';
+  renderResults();
+}
+
+async function loadCities(signal) {
+  const spom = isExam();
+  const parent = spom ? els.spomStateSelect : els.regionSelect;
+  const field = cityField();
+  if (spom) options(els.spomCentreSelect, [], 'All centres', 'ALL');
+  options(field, [], 'Select city');
+  renderResults();
+  if (!parent.value) return;
+  const id = encodeURIComponent(parent.value);
+  await loadOptions(field, spom ? '/api/spom/cities?state=' + id : '/api/icai/pous?region=' + id,
+    spom ? 'cities' : 'pous', 'Select city', signal);
+}
+
+async function setMonitorMode(mode, selection) {
+  state.mode = mode;
+  const spom = isExam();
+  const signal = resetResults();
+  els.modeBatchesBtn.setAttribute('aria-pressed', String(!spom));
+  els.modeSpomBtn.setAttribute('aria-pressed', String(spom));
+  els.explorerForm.hidden = spom;
+  els.spomForm.hidden = !spom;
+  els.portalLink.href = spom ? state.meta.spomUrl : state.meta.icaiUrl;
+  els.portalLinkLabel.textContent = spom ? 'SPOM portal' : 'ICAI portal';
+  byId('remember-label').textContent = spom ? 'Remember city & centre' : 'Remember city & course';
+  clearFilters();
+  if (spom) {
+    els.spomCountrySelect.value = selection?.country || '1';
+    options(els.spomCitySelect, [], 'Select city');
+    options(els.spomCentreSelect, [], 'All centres', 'ALL');
+    await loadOptions(els.spomStateSelect, '/api/spom/states?country=' + encodeURIComponent(els.spomCountrySelect.value), 'states', 'Select state', signal);
+    if (signal.aborted) return;
+    els.spomStateSelect.value = selection?.state || '';
+  } else {
+    els.regionSelect.value = selection?.region || '';
+    els.courseSelect.value = selection?.course || 'ALL';
+    if (!els.courseSelect.value) els.courseSelect.value = 'ALL';
+  }
+  await loadCities(signal);
+  if (signal.aborted || !selection?.city) return;
+  cityField().value = selection.city;
+  if (!hasCity()) {
+    cityField().selectedIndex = 0;
+    showToast('Couldn’t restore the city. Choose it again.', true);
+    return;
+  }
+  await fetchResults(false, selection.centre);
+}
+
+function connectionError(message) {
+  byId('connection').hidden = false;
+  byId('connection').querySelector('span').textContent = message;
+}
+
+async function startFinder() {
+  const meta = state.meta = await api('/api/meta');
+  options(els.regionSelect, meta.regions, 'Select region');
+  const courses = meta.courses.map(course => ({
+    id: course.id,
+    name: course.shortName || course.name,
+  }));
+  options(els.courseSelect, courses, 'All courses', 'ALL');
+  els.spomCountrySelect.replaceChildren(...meta.spomCountries.map(c => new Option(c.name, c.id)));
+  els.modeBatchesBtn.disabled = els.modeSpomBtn.disabled = remember.disabled = false;
+  if (state.dashboard) byId('connection').hidden = true;
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(prefKey())); } catch {}
+  remember.checked = Boolean(saved);
+  state.pref = saved || {};
+  const mode = saved?.mode === 'spom' ? 'spom' : 'batches';
+  await setMonitorMode(mode, saved?.[mode]);
+}
+
+function setupFinder() {
+  els.modeBatchesBtn.disabled = els.modeSpomBtn.disabled = remember.disabled = true;
+  els.regionSelect.disabled = els.courseSelect.disabled = true;
+  const refresh = () => {
+    if (!state.meta) startFinder().catch(() => connectionError('Search unavailable. Check your connection.'));
+    refreshDashboard().catch(() => connectionError('Watchlist unavailable. Check your connection.'));
+  };
+  byId('reconnect').onclick = refresh;
+  window.addEventListener('online', refresh);
+  window.addEventListener('offline', () => connectionError('You’re offline. Results may be outdated.'));
+  refresh();
+  remember.onchange = () => {
+    savePreference();
+    showToast(remember.checked ? 'Your last search will open automatically on this device.' : 'Saved searches cleared on this device.');
+  };
+  const selections = {};
+  function switchMode(mode) {
+    if (state.mode === mode) return;
+    selections[state.mode] = isExam()
+      ? { country: els.spomCountrySelect.value, state: els.spomStateSelect.value, city: cityField().value, centre: els.spomCentreSelect.value }
+      : { region: els.regionSelect.value, city: cityField().value, course: els.courseSelect.value };
+    setMonitorMode(mode, selections[mode] || state.pref[mode]);
+  }
+  els.modeBatchesBtn.onclick = () => switchMode('batches');
+  els.modeSpomBtn.onclick = () => switchMode('spom');
+  els.spomCountrySelect.onchange = () => setMonitorMode('spom', { country: els.spomCountrySelect.value });
+  els.regionSelect.onchange = els.spomStateSelect.onchange = () => loadCities(resetResults());
+  els.pouSelect.onchange = els.spomCitySelect.onchange = () => {
+    if (isExam()) options(els.spomCentreSelect, [], 'All centres', 'ALL');
+    if (hasCity()) fetchResults();
+    else resetResults();
+  };
+  els.courseSelect.onchange = els.spomCentreSelect.onchange = () => fetchResults();
+  els.refreshBatchesBtn.onclick = () => fetchResults(true);
+  els.watchCityBtn.onclick = watchCurrentCityCourse;
+  els.watchSpomBtn.onclick = watchCurrentSpom;
+  openOnly.onchange = from.onchange = sort.onchange = renderResults;
+  byId('clear').onclick = clearFilters;
+  byId('finder').addEventListener('click', event => {
+    const btn = event.target.closest('[data-calendar],[data-exam-calendar]');
+    if (btn) downloadCalendar(btn);
+  });
+  document.querySelector('.watchlist').addEventListener('click', event => {
+    const btn = event.target.closest('[data-revisit]');
+    if (!btn || !state.meta) return;
+    const key = btn.dataset.revisit;
+    const w = state.dashboard[key][Number(btn.dataset.index)];
+    if (!w) return;
+    if (key === 'spomWatches') {
+      setMonitorMode('spom', { country: w.country_id, state: w.state_id, city: w.city_id, centre: w.centre_id });
+    } else {
+      setMonitorMode('batches', { region: w.region_id, city: w.pou_id, course: w.course_id });
+    }
+    byId('finder').focus();
+    byId('finder').scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function setupInterface() {
+  const theme = byId('theme-btn');
+  const update = () => {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    theme.setAttribute('aria-pressed', String(dark));
+    document.querySelector('meta[name="theme-color"]').content = dark ? '#101b22' : '#f5f8fa';
+  };
+  theme.onclick = () => {
+    document.documentElement.dataset.theme = theme.getAttribute('aria-pressed') === 'true' ? 'light' : 'dark';
+    update();
+    localStorage.setItem('icai_theme', document.documentElement.dataset.theme);
+  };
+  update();
+  byId('watchlist-jump').onclick = () => {
+    const list = document.querySelector('.watchlist');
+    list.querySelector('[aria-selected=true]').focus({ preventScroll: true });
+    list.scrollIntoView({ block: 'start' });
+  };
+  const guide = byId('guide');
+  byId('guide-btn').onclick = () => { guide.hidden = false; };
+  guide.querySelector('button').onclick = () => { guide.hidden = true; };
+  let previous;
+  for (const modal of document.querySelectorAll('.admin-backdrop')) {
+    const close = modal.querySelector('.split-close-btn');
+    new MutationObserver(() => {
+      const visible = document.querySelector('.admin-backdrop:not([hidden])');
+      document.querySelector('main').inert = document.querySelector('header').inert = Boolean(visible);
+      if (visible === modal) {
+        previous = document.activeElement;
+        close.focus();
+      } else if (!visible) previous?.focus();
+    }).observe(modal, { attributes: true, attributeFilter: ['hidden'] });
+    modal.onclick = e => { if (e.target === modal) close.click(); };
+    modal.onkeydown = e => {
+      if (e.key === 'Escape') close.click();
+      if (e.key !== 'Tab') return;
+      const controls = [...modal.querySelectorAll('a,button,input,select')].filter(c => c.offsetWidth && !c.disabled && c.tabIndex >= 0);
+      if (e.target === (e.shiftKey ? controls.at(0) : controls.at(-1))) {
+        e.preventDefault();
+        (e.shiftKey ? controls.at(-1) : controls[0]).focus();
+      }
+    };
+  }
+}
+
 async function init() {
   setupTabs();
+  setupInterface();
   syncAdminHash();
   window.addEventListener('hashchange', syncAdminHash);
 
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (!els.profileModal.hidden) els.profileModal.hidden = true;
-      if (!els.adminModal.hidden) {
-        history.replaceState(null, '', window.location.pathname + window.location.search);
-        syncAdminHash();
-      }
-    }
-  });
-
+  setupFinder();
   els.adminCloseBtn.addEventListener('click', () => {
     history.replaceState(null, '', window.location.pathname + window.location.search);
     syncAdminHash();
   });
-
-  try {
-    state.meta = await api('/api/meta');
-    els.regionSelect.innerHTML = '<option value="">Select…</option>' +
-      state.meta.regions.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('');
-    els.courseSelect.innerHTML = '<option value="ALL">All Courses</option>' +
-      state.meta.courses.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-    if (Array.isArray(state.meta.spomCountries)) {
-      els.spomCountrySelect.innerHTML = state.meta.spomCountries
-        .map((c) => `<option value="${esc(c.id)}" ${c.id === '1' ? 'selected' : ''}>${esc(c.name)}</option>`)
-        .join('');
-    }
-    if (Array.isArray(state.meta.spomIndiaStates)) {
-      els.spomStateSelect.innerHTML = '<option value="">Select state…</option>' +
-        state.meta.spomIndiaStates.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
-    }
-    await refreshDashboard();
-  } catch (err) {
-    showToast(err.message, true);
-  }
-
-  els.modeBatchesBtn.addEventListener('click', () => setMonitorMode('batches'));
-  els.modeSpomBtn.addEventListener('click', () => setMonitorMode('spom'));
-
-  els.regionSelect.addEventListener('change', () => {
-    if (els.regionSelect.value) {
-      loadPousForRegion(els.regionSelect.value);
-    } else {
-      els.pouSelect.disabled = true;
-      els.pouSelect.innerHTML = '<option value="">Region first</option>';
-    }
-  });
-
-  els.pouSelect.addEventListener('change', () => {
-    const ready = Boolean(els.regionSelect.value && els.pouSelect.value);
-    els.refreshBatchesBtn.disabled = !ready;
-    els.watchCityBtn.disabled = !ready;
-    if (ready) fetchLiveBatches(false);
-  });
-
-  els.courseSelect.addEventListener('change', () => {
-    if (els.regionSelect.value && els.pouSelect.value) {
-      fetchLiveBatches(false);
-    }
-  });
-
-  els.spomCountrySelect.addEventListener('change', () => {
-    els.spomCitySelect.disabled = true;
-    els.spomCitySelect.innerHTML = '<option value="">State first</option>';
-    els.spomCentreSelect.disabled = true;
-    els.spomCentreSelect.innerHTML = '<option value="ALL">All Test Centres</option>';
-    els.watchSpomBtn.disabled = true;
-    els.refreshBatchesBtn.disabled = true;
-    loadSpomStatesForCountry(els.spomCountrySelect.value || '1');
-  });
-
-  els.spomStateSelect.addEventListener('change', () => {
-    if (els.spomStateSelect.value) {
-      loadSpomCitiesForState(els.spomStateSelect.value);
-    } else {
-      els.spomCitySelect.disabled = true;
-      els.spomCitySelect.innerHTML = '<option value="">State first</option>';
-    }
-  });
-
-  els.spomCitySelect.addEventListener('change', () => {
-    const ready = Boolean(els.spomStateSelect.value && els.spomCitySelect.value);
-    els.spomCentreSelect.innerHTML = '<option value="ALL">All Test Centres</option>';
-    els.spomCentreSelect.disabled = !ready;
-    els.watchSpomBtn.disabled = !ready;
-    els.refreshBatchesBtn.disabled = !ready;
-    if (ready) fetchSpomAvailability(false);
-  });
-
-  els.spomCentreSelect.addEventListener('change', () => {
-    if (els.spomStateSelect.value && els.spomCitySelect.value) {
-      fetchSpomAvailability(false);
-    }
-  });
-
-  els.refreshBatchesBtn.addEventListener('click', () => {
-    if (state.mode === 'spom') fetchSpomAvailability(true);
-    else fetchLiveBatches(true);
-  });
-  els.watchCityBtn.addEventListener('click', watchCurrentCityCourse);
-  els.watchSpomBtn.addEventListener('click', watchCurrentSpom);
 
   els.spomTbody.addEventListener('click', async (e) => {
     const dateBtn = e.target.closest('[data-spom-date]');
@@ -914,23 +1021,28 @@ async function init() {
       const centreId = dateBtn.dataset.spomCentre;
       const examDate = dateBtn.dataset.spomDate;
       const key = `${centreId}::${examDate}`;
+      slotRequest?.abort();
+      const request = slotRequest = new AbortController();
       if (state.spomExpandedSlots[key]) {
         delete state.spomExpandedSlots[key];
-        renderSpomAvailabilityTable();
+        renderResults();
         return;
       }
       state.spomExpandedSlots = { [key]: 'loading' };
-      renderSpomAvailabilityTable();
+      renderResults();
       try {
         const res = await api(
           `/api/spom/timeslots?country=${encodeURIComponent(els.spomCountrySelect.value || '1')}&state=${encodeURIComponent(els.spomStateSelect.value)}&city=${encodeURIComponent(els.spomCitySelect.value)}&centre=${encodeURIComponent(centreId)}&date=${encodeURIComponent(examDate)}`,
+          { signal: request.signal },
         );
+        if (request.signal.aborted) return;
         state.spomExpandedSlots = { [key]: res.slots || [] };
       } catch (err) {
+        if (request.signal.aborted) return;
         delete state.spomExpandedSlots[key];
         showToast(err.message, true);
       }
-      renderSpomAvailabilityTable();
+      renderResults();
       return;
     }
 
@@ -941,6 +1053,7 @@ async function init() {
     const cityId = els.spomCitySelect.value;
     const watchId = `${state.profileId}::spom::${cityId}:${centre.centreId}`;
     const isWatched = (state.dashboard?.spomWatches || []).some((w) => w.id === watchId);
+    pinBtn.disabled = true;
     try {
       if (isWatched) {
         await api(`/api/spom/watches/${encodeURIComponent(watchId)}`, { method: 'DELETE' });
@@ -961,12 +1074,14 @@ async function init() {
             initialCentres: [centre],
           }),
         });
+        byId('tab-spom').click();
         showToast(`Monitoring SPOM slots at ${centre.centreName}.`);
       }
       await refreshDashboard();
-      renderSpomAvailabilityTable();
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      pinBtn.disabled = false;
     }
   });
 
@@ -977,6 +1092,7 @@ async function init() {
     if (!batch) return;
 
     const pinnedSet = new Set((state.dashboard?.pins || []).map((p) => p.batch_no));
+    btn.disabled = true;
     try {
       if (pinnedSet.has(batch.batchNo)) {
         await api(`/api/pins/${encodeURIComponent(batch.batchNo)}`, { method: 'DELETE' });
@@ -987,11 +1103,14 @@ async function init() {
           method: 'POST',
           body: JSON.stringify({ ...batch, profileId: state.profileId, regionName }),
         });
+        byId("tab-pins").click();
         showToast(`Monitoring ${batch.batchNo}.`);
       }
       await refreshDashboard();
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -1025,7 +1144,6 @@ async function init() {
     try {
       await api(`/api/spom/watches/${encodeURIComponent(btn.dataset.unwatchSpom)}`, { method: 'DELETE' });
       await refreshDashboard();
-      if (state.mode === 'spom') renderSpomAvailabilityTable();
       showToast('SPOM monitor removed.');
     } catch (err) {
       showToast(err.message, true);
@@ -1084,7 +1202,7 @@ async function init() {
       showToast(
         pushed
           ? `ntfy active — first notification sent to "${topic}"!`
-          : `ntfy saved for "${topic}" (ntfy.sh rate-limited Cloudflare IP; use Telegram for guaranteed 2m alerts).`,
+          : `ntfy saved for "${topic}" (test delivery failed. Check the topic or try Telegram).`,
       );
     } catch (err) {
       showToast(err.message, true);
@@ -1122,9 +1240,7 @@ async function init() {
     const rand = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
     state.profileId = `stu_${rand}`;
     localStorage.setItem('icai_profile_id', state.profileId);
-    await refreshDashboard();
-    els.profileModal.hidden = true;
-    showToast('Signed out on this device.');
+    location.reload();
   });
 
   els.profileLoginForm.addEventListener('submit', async (e) => {
@@ -1140,9 +1256,7 @@ async function init() {
       state.profileId = res.profile.profileId;
       localStorage.setItem('icai_profile_id', state.profileId);
       els.loginPinInput.value = '';
-      await refreshDashboard();
-      els.profileModal.hidden = true;
-      showToast(`Signed in as @${res.profile.handle}!`);
+      location.reload();
     } catch (err) {
       showToast(err.message, true);
     }
@@ -1162,9 +1276,7 @@ async function init() {
       state.profileId = res.profile.profileId;
       localStorage.setItem('icai_profile_id', state.profileId);
       els.regPinInput.value = '';
-      await refreshDashboard();
-      els.profileModal.hidden = true;
-      showToast(`Profile @${res.profile.handle} created!`);
+      location.reload();
     } catch (err) {
       showToast(err.message, true);
     }
@@ -1208,12 +1320,11 @@ async function init() {
           botToken: els.tgTokenInput.value.trim() || undefined,
           defaultChatId: els.tgDefaultChatInput.value.trim(),
           channelUrl: els.tgChannelUrlInput.value.trim(),
-          channelMode: els.tgChannelModeSelect.value,
         }),
       });
       els.tgTokenInput.value = '';
       await refreshDashboard();
-      showToast(res.botUsername ? `Connected @${res.botUsername}` : 'Saved.');
+      showToast(res.commandsUpdated ? 'Bot settings and commands updated.' : 'Settings saved. Telegram command update failed.', !res.commandsUpdated);
     } catch (err) {
       showToast(err.message, true);
     }
@@ -1264,9 +1375,13 @@ async function init() {
     }
   });
 
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && navigator.onLine) refreshDashboard().catch(() => connectionError('Could not update watchlist.'));
+  });
   setInterval(() => {
-    refreshDashboard().catch(() => {});
+    if (!document.hidden && navigator.onLine) refreshDashboard().catch(() => connectionError("Watchlist update failed."));
   }, 30000);
 }
 
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 init();

@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#09090b" />
-  <meta name="description" content="Auto-check ICAI ICITSS &amp; AICITSS batch launches and seat openings with instant Telegram Bot &amp; channel alerts." />
+  <meta name="theme-color" content="#f5f8fa" />
+  <meta name="description" content="Find ICAI training batches and SPOM exam seats. Track dates, save searches and get Telegram or ntfy alerts when seats open." />
   <link rel="canonical" href="https://icai-batch-monitor.pages.dev/" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="ICAI Batch Monitor — Live Seat &amp; Batch Alerts" />
-  <meta property="og:description" content="Get instant Telegram Bot and channel alerts when new ICAI batches open or cancelled seats free up." />
+  <meta property="og:description" content="Find ICITSS, AICITSS and SPOM availability and get alerts when seats open." />
   <meta property="og:url" content="https://icai-batch-monitor.pages.dev/" />
   <meta property="og:image" content="https://icai-batch-monitor.pages.dev/social-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="ICAI Batch Monitor" />
-  <meta name="twitter:description" content="Live ICITSS &amp; AICITSS batch launch and seat reopening alerts for CA students." />
+  <meta name="twitter:description" content="Track ICITSS, AICITSS and SPOM seats for CA students." />
   <meta name="twitter:image" content="https://icai-batch-monitor.pages.dev/social-preview.png" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -22,278 +22,120 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="preload" href="/PlusJakartaSans-Latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem('icai_theme') || 'light' } catch {}</script>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Minimal Header -->
-    <header class="topbar">
-      <div class="brand">
-        <img src="/icon.svg" alt="" class="brand-mark" width="32" height="32" />
-        <div>
-          <div class="brand-row">
-            <h1>ICAI Batch Monitor</h1>
-            <span class="live-pill" id="live-pill">
-              <span class="live-dot" aria-hidden="true"></span>
-              <span>Live</span>
-            </span>
-          </div>
-          <p class="brand-sub" id="last-checked-line">ICITSS · AICITSS · SPOM</p>
-        </div>
-      </div>
-
-      <div class="topbar-actions">
-        <button type="button" id="profile-btn" class="btn btn-ghost">Profile / Sync</button>
-        <a
-          id="portal-link"
-          href="https://www.icaionlineregistration.org/launchbatchdetail.aspx"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="btn btn-ghost sheen-btn"
-        >
-          <span id="portal-link-label">ICAI Portal <span class="sheen-shift" aria-hidden="true">↗</span></span>
+  <a class="skip" href="#finder">Skip to search</a>
+  <header class="topbar">
+    <div class="wrap nav">
+      <a class="brand" href="./"><img src="/icon.svg" alt="" width="38" height="38">ICAI Batch Monitor</a>
+      <nav aria-label="Tools">
+        <button id="guide-btn" aria-label="How it works"><i data-icon="help"></i><span>How it works</span></button>
+        <a id="portal-link" aria-label="Open official registration portal" href="https://www.icaionlineregistration.org/launchbatchdetail.aspx" target="_blank" rel="noopener noreferrer">
+          <span id="portal-link-label">ICAI portal</span><i data-icon="external"></i>
         </a>
-      </div>
-    </header>
-
-    <!-- Slim Telegram Alert Bar -->
-    <section class="alert-bar" aria-label="Telegram alerts">
-      <div class="alert-bar-copy">
-        <p id="alert-bar-desc">Receive alerts on Telegram or free ntfy phone push only when batches or seats change.</p>
-      </div>
-
-      <div class="alert-bar-controls">
-        <button type="button" id="ntfy-btn" class="btn btn-ghost">Phone Push (ntfy)</button>
-        <a
-          id="tg-dm-btn"
-          href="#"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="corner-cta"
-          hidden
-        >
-          <span id="tg-dm-label">Get Telegram Alerts ↗</span>
-        </a>
+        <button id="theme-btn" aria-label="Dark mode" aria-pressed="false" title="Switch theme"><i data-icon="moon"></i><i data-icon="sun"></i></button>
+        <button id="profile-btn" class="btn" aria-label="Profile and sync"><i data-icon="user"></i><span id="profile-label">Profile &amp; sync</span></button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <div class="hero-art" aria-hidden="true"></div>
+      <div class="hero-copy">
+        <div class="system-status"><span id="live-pill">Checks every 2 min</span><span id="last-checked-line"></span></div>
+        <h1>Find your next <em>batch.</em></h1>
+        <p>Track ICAI training batches and SPOM exam seats in one place.</p>
       </div>
     </section>
-
-    <!-- Main 2-Column Workspace -->
-    <main class="workspace">
-      <!-- Left: Find & Watch -->
-      <section class="panel" aria-label="Find and watch batches or SPOM slots">
+    <div id="connection" role="status" hidden><span></span> <button id="reconnect">Try again</button></div>
+    <div class="workspace">
+      <section id="finder" class="panel" aria-label="Seat finder" tabindex="-1">
         <div class="panel-head">
-          <div class="mode-switch" role="group" aria-label="Monitor mode">
-            <button type="button" id="mode-batches-btn" class="mode-btn is-active" aria-pressed="true">
-              Batches
-            </button>
-            <button type="button" id="mode-spom-btn" class="mode-btn" aria-pressed="false">
-              SPOM Exam
-            </button>
+          <div class="mode-switch" role="group" aria-label="Find seats">
+            <button id="mode-batches-btn" aria-pressed="true"><i data-icon="cap"></i>Training batches</button>
+            <button id="mode-spom-btn" aria-pressed="false"><i data-icon="calendar"></i>SPOM exams</button>
           </div>
-          <button type="button" id="refresh-batches-btn" class="btn btn-ghost btn-sm" disabled>
-            Refresh
-          </button>
+          <button id="refresh-batches-btn" aria-label="Refresh results" title="Refresh results" disabled><i data-icon="refresh"></i><span>Refresh</span></button>
         </div>
-
-        <form id="explorer-form" class="filter-bar">
-          <label class="field">
-            <span>Region</span>
-            <select id="region-select" required>
-              <option value="">Select…</option>
-            </select>
+        <div class="search">
+          <form id="explorer-form" class="filter-bar">
+            <label class="field">Region<span class="select"><i data-icon="map"></i><select id="region-select" required><option value="">Select region</option></select></span></label>
+            <label class="field">City<span class="select"><i data-icon="pin"></i><select id="pou-select" required disabled><option value="">Select city</option></select></span></label>
+            <label class="field">Course<span class="select"><i data-icon="book"></i><select id="course-select"><option value="ALL">All courses</option></select></span></label>
+            <button type="button" id="watch-city-btn" class="primary" disabled><i data-icon="plus"></i><span>Watch city</span></button>
+          </form>
+          <form id="spom-form" class="filter-bar" hidden>
+            <label class="field">Country<select id="spom-country-select"><option value="1">India</option></select></label>
+            <label class="field">State<select id="spom-state-select" required><option value="">Select state</option></select></label>
+            <label class="field">City<select id="spom-city-select" disabled required><option value="">Select city</option></select></label>
+            <label class="field">Test centre<select id="spom-centre-select" disabled><option value="ALL">All centres</option></select></label>
+            <button type="button" id="watch-spom-btn" class="primary" disabled><i data-icon="plus"></i><span>Watch city</span></button>
+          </form>
+          <label class="remember" title="Restore the last search on this browser when you return">
+            <input type="checkbox" id="remember" role="switch" disabled><span id="remember-label">Remember city &amp; course</span>
           </label>
-
-          <label class="field">
-            <span>City</span>
-            <select id="pou-select" required disabled>
-              <option value="">Region first</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span>Course</span>
-            <select id="course-select" required>
-              <option value="ALL">All Courses</option>
-            </select>
-          </label>
-
-          <div class="filter-cta">
-            <button type="button" id="watch-city-btn" class="btn-minimal" disabled>
-              + Monitor City
-            </button>
-          </div>
-        </form>
-
-        <form id="spom-form" class="filter-bar spom-filter-bar" hidden>
-          <label class="field">
-            <span>Country</span>
-            <select id="spom-country-select" required>
-              <option value="1">India</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span>State</span>
-            <select id="spom-state-select" required>
-              <option value="">Select state…</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span>City</span>
-            <select id="spom-city-select" required disabled>
-              <option value="">State first</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span>Test Centre</span>
-            <select id="spom-centre-select" required disabled>
-              <option value="ALL">All Test Centres</option>
-            </select>
-          </label>
-
-          <div class="filter-cta">
-            <button type="button" id="watch-spom-btn" class="btn-minimal" disabled>
-              + Monitor SPOM
-            </button>
-          </div>
-        </form>
-
-        <div class="status-line" id="status-line" hidden>
-          <span id="explorer-meta"></span>
-          <span id="explorer-loader" class="loading-inline" hidden>
-            <span class="spinner" aria-hidden="true"></span>
-            Updating…
-          </span>
+          <button id="watchlist-jump"><i data-icon="bookmark"></i>Watchlist <span id="watchlist-count">0</span></button>
         </div>
-
-        <!-- Adapted from HyperUI Application Tables 2-dark.html -->
-        <div role="region" aria-label="Available ICAI batches" tabindex="0" class="table-wrap" id="batches-table-wrap">
-          <table class="batch-table">
-            <thead>
-              <tr>
-                <th>Batch</th>
-                <th>Seats</th>
-                <th>Schedule</th>
-                <th>Open For</th>
-                <th class="th-right">Monitor</th>
-              </tr>
-            </thead>
-            <tbody id="batches-tbody">
-              <tr>
-                <td colspan="5" class="empty-cell">
-                  Select a Region and City to view batches.
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div id="status-line" role="status" hidden><span id="explorer-meta"></span><span id="explorer-loader" hidden><span class="spinner"></span> Checking seats…</span></div>
+        <div class="result-tools" hidden>
+          <label><input id="open-only" type="checkbox"> Open seats only</label>
+          <select id="sort" aria-label="Sort results"><option value="soon">Earliest date</option><option value="seats">Most seats</option></select>
+          <label class="date-label">From <input id="from" type="date" aria-label="Starting on or after"></label>
+          <button id="clear" hidden>Reset</button>
+          <span id="shown-count"></span>
         </div>
-
-        <div role="region" aria-label="SPOM exam test centre slots" tabindex="0" class="table-wrap" id="spom-table-wrap" hidden>
-          <table class="batch-table">
-            <thead>
-              <tr>
-                <th>Test Centre</th>
-                <th>Seats</th>
-                <th>Available / Full Dates</th>
-                <th class="th-right">Monitor</th>
-              </tr>
-            </thead>
-            <tbody id="spom-tbody">
-              <tr>
-                <td colspan="4" class="empty-cell">
-                  Select a State and City to view SPOM test centres and exam dates.
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div id="intro">
+          <img src="/map.svg" width="154" height="108" alt="">
+          <h2>Where do you want to train?</h2>
+          <p>Choose a region and city to see available batches.</p>
+          <div id="shortcuts"></div>
         </div>
+        <div id="batches-table-wrap" hidden><ul id="batches-tbody" class="results"></ul></div>
+        <div id="spom-table-wrap" hidden><ul id="spom-tbody" class="results"></ul></div>
       </section>
-
-      <!-- Right: Watchlist & Updates (Adapted from HyperUI Tabs 2-dark.html) -->
-      <aside class="panel panel-side" aria-label="Monitored batches and updates">
-        <div class="tabs-bar">
-          <div role="tablist" aria-label="Watchlist views" class="tablist">
-            <button
-              type="button"
-              role="tab"
-              id="tab-pins"
-              aria-controls="panel-pins"
-              aria-selected="true"
-              tabindex="0"
-              class="tab-btn"
-            >
-              Currently Monitoring
-              <span class="tab-count" id="count-pins">0</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              id="tab-cities"
-              aria-controls="panel-cities"
-              aria-selected="false"
-              tabindex="-1"
-              class="tab-btn"
-            >
-              Monitoring Batches in City
-              <span class="tab-count" id="count-watches">0</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              id="tab-spom"
-              aria-controls="panel-spom"
-              aria-selected="false"
-              tabindex="-1"
-              class="tab-btn"
-            >
-              SPOM Exam
-              <span class="tab-count" id="count-spom">0</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              id="tab-activity"
-              aria-controls="panel-activity"
-              aria-selected="false"
-              tabindex="-1"
-              class="tab-btn"
-            >
-              Updates
-              <span class="tab-count" id="count-alerts">0</span>
-            </button>
+      <aside>
+        <section class="panel watchlist" aria-label="My watchlist">
+          <h2><i data-icon="bookmark"></i>My watchlist</h2>
+          <div class="tablist" role="tablist" aria-label="Watchlist views">
+            <button role="tab" id="tab-pins" aria-controls="panel-pins" aria-selected="true" tabindex="0" class="tab-btn">Batches<span id="count-pins">0</span></button>
+            <button role="tab" id="tab-cities" aria-controls="panel-cities" aria-selected="false" tabindex="-1" class="tab-btn">Cities<span id="count-watches">0</span></button>
+            <button role="tab" id="tab-spom" aria-controls="panel-spom" aria-selected="false" tabindex="-1" class="tab-btn">SPOM<span id="count-spom">0</span></button>
+            <button role="tab" id="tab-activity" aria-controls="panel-activity" aria-selected="false" tabindex="-1" class="tab-btn">Updates<span id="count-alerts">0</span></button>
           </div>
-        </div>
-
-        <div role="tabpanel" id="panel-pins" aria-labelledby="tab-pins" tabindex="0" class="tab-panel">
-          <ul id="pins-list" class="clean-list">
-            <li class="empty-item">No batches currently monitoring.</li>
-          </ul>
-        </div>
-
-        <div role="tabpanel" id="panel-cities" aria-labelledby="tab-cities" tabindex="0" class="tab-panel" hidden>
-          <ul id="watches-list" class="clean-list">
-            <li class="empty-item">No city monitors added yet.</li>
-          </ul>
-        </div>
-
-        <div role="tabpanel" id="panel-spom" aria-labelledby="tab-spom" tabindex="0" class="tab-panel" hidden>
-          <ul id="spom-watches-list" class="clean-list">
-            <li class="empty-item">No SPOM exam cities or centres monitored yet.</li>
-          </ul>
-        </div>
-
-        <div role="tabpanel" id="panel-activity" aria-labelledby="tab-activity" tabindex="0" class="tab-panel" hidden>
-          <ul id="alerts-list" class="clean-list">
-            <li class="empty-item">No updates yet.</li>
-          </ul>
-        </div>
+          <div role="tabpanel" id="panel-pins" aria-labelledby="tab-pins" tabindex="0" ><ul id="pins-list" class="clean-list"></ul></div>
+          <div role="tabpanel" id="panel-cities" aria-labelledby="tab-cities" tabindex="0" hidden><ul id="watches-list" class="clean-list"></ul></div>
+          <div role="tabpanel" id="panel-spom" aria-labelledby="tab-spom" tabindex="0" hidden><ul id="spom-watches-list" class="clean-list"></ul></div>
+          <div role="tabpanel" id="panel-activity" aria-labelledby="tab-activity" tabindex="0" hidden><ul id="alerts-list" class="clean-list"></ul></div>
+        </section>
+        <section class="panel alerts">
+          <h2><i data-icon="bell"></i>Get seat alerts</h2>
+          <p id="alert-bar-desc">Get notified when new batches launch or seats open up.</p>
+          <div class="channels">
+            <a id="tg-dm-btn" class="primary" target="_blank" rel="noopener noreferrer" hidden><i data-icon="plane"></i><span id="tg-dm-label">Telegram</span></a>
+            <button id="ntfy-btn" class="btn" disabled><i data-icon="phone"></i><span>Phone push</span></button>
+          </div>
+        </section>
       </aside>
-    </main>
+    </div>
+    <footer>Independent student tool. Confirm availability and register on the official ICAI portal.</footer>
+  </main>
+  <div class="admin-backdrop" role="dialog" aria-modal="true" aria-labelledby="guide-title" id="guide" hidden>
+    <div class="admin-dialog">
+      <div class="admin-head"><h2 id="guide-title">How it works</h2><button class="split-close-btn" aria-label="Close"></button></div>
+      <h3>Find a course or exam</h3>
+      <p>Choose a region and city for ICITSS (IT or Orientation) or Advanced ICITSS (Advanced IT or MCS). For SPOM, pick your state and city, then tap a date to see times.</p>
+      <h3>Watch what matters</h3>
+      <p>Watch a city for new batches in your chosen course. Watch an individual batch for seat changes, even when it’s full. SPOM watches cover a city or one test centre.</p>
+      <h3>Get notified</h3>
+      <p>Connect Telegram and follow the bot’s channel instructions, or subscribe to phone push via ntfy. Check Updates here anytime. Create a profile to sync your watchlist across devices.</p>
+      <h3>Book with ICAI</h3>
+      <p>Watching a batch or adding it to your calendar doesn’t reserve a seat. Use the official portal to confirm the schedule, eligibility and registration.</p>
+      <a class="btn" href="https://www.icaionlineregistration.org/launchbatchdetail.aspx" target="_blank" rel="noopener noreferrer">Training portal ↗</a>
+      <a class="btn" href="https://spmt.icai.org/ICAI/LoginAction_showSlotDetails.action" target="_blank" rel="noopener noreferrer">SPOM portal ↗</a>
+    </div>
   </div>
 
   <!-- Student Profile / Multi-Device Sync Modal -->
@@ -302,7 +144,7 @@
       <div class="admin-head">
         <div>
           <h2 id="profile-modal-title">Profile &amp; Sync</h2>
-          <p class="muted" id="profile-modal-sub">Sync your batches across phone and laptop.</p>
+          <p class="muted" id="profile-modal-sub">Sync across devices. Keep your sync link private. Anyone with it can access your watchlist.</p>
         </div>
         <button type="button" id="profile-close-btn" class="split-close-btn" aria-label="Close"></button>
       </div>
@@ -374,7 +216,7 @@
       <div class="admin-head">
         <div>
           <h2 id="ntfy-modal-title">Phone Push via ntfy</h2>
-          <p class="muted">Free instant mobile alerts — no login, only pings on actual changes.</p>
+          <p class="muted">Anyone with this topic name can read your notifications. Use the random name below or choose a unique one.</p>
         </div>
         <button type="button" id="ntfy-close-btn" class="split-close-btn" aria-label="Close"></button>
       </div>
@@ -386,7 +228,7 @@
 
       <form id="ntfy-form" class="admin-form">
         <label class="field">
-          <span>Your Private Topic Name</span>
+          <span>Topic name · Keep this secret</span>
           <div class="ntfy-input-row">
             <input type="text" id="ntfy-topic-input" placeholder="e.g. icai-a8f3k2" pattern="[A-Za-z0-9_-]{6,64}" required />
             <button type="button" id="ntfy-copy-btn" class="btn btn-ghost">Copy</button>
@@ -435,16 +277,10 @@
           <span>Channel Invite Link (if private)</span>
           <input type="text" id="tg-channel-url-input" placeholder="https://t.me/+..." />
         </label>
-        <label class="field">
-          <span>Channel Posts</span>
-          <select id="tg-channel-mode-select">
-            <option value="all">All students' watches &amp; batches</option>
-            <option value="admin">Only Admin-curated watches</option>
-          </select>
-        </label>
+        <p class="muted">Batch and SPOM alerts go to matched students in private chats. The channel is used for membership checks and manual posts.</p>
         <div class="admin-actions">
-          <button type="submit" class="btn-minimal">Save Bot</button>
-          <button type="button" id="tg-test-btn" class="btn btn-ghost">Test Telegram</button>
+          <button type="submit" class="btn-minimal">Save bot &amp; update commands</button>
+          <button type="button" id="tg-test-btn" class="btn btn-ghost">Send channel test</button>
           <button type="button" id="tg-post-welcome-btn" class="btn btn-ghost">Post Guide to Channel</button>
           <button type="button" id="poll-now-btn" class="btn btn-ghost">Run Poll Now</button>
           <button type="button" id="admin-lock-btn" class="btn btn-ghost">Lock</button>

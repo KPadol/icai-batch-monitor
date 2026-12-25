@@ -1,3 +1,4 @@
+import { displayDate, displayTime } from '../public/finder.js';
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import { ICAI_URL } from './icai.js';
 import { SPOM_URL } from './spom.js';
@@ -9,53 +10,68 @@ export function escapeTgHtml(s = '') {
     .replace(/>/g, '&gt;');
 }
 
-export function formatBatchDetailsLines(b) {
-  const batchNo = b.batchNo || b.batch_no || '-';
-  const city = b.pouName || b.pou_name || '-';
-  const course = b.courseName || b.course_name || '-';
-  const seats = b.seatsLabel !== undefined
-    ? b.seatsLabel
-    : `${b.availableSeats ?? b.last_seats ?? 0} seats`;
-  const from = b.fromDate || b.from_date || '';
-  const to = b.toDate || b.to_date || '';
-  const time = b.batchTime || b.batch_time || '';
-  const openFor = b.openFor || b.open_for || '';
+function seatCount(count) {
+  return count + (Number(count) === 1 ? ' seat' : ' seats');
+}
 
+function seatChange(event) {
+  const count = Number(event.newSeats ?? 0);
+  return event.prevSeats == null ? seatCount(count) : event.prevSeats + ' → ' + seatCount(count);
+}
+
+export function formatBatchDetailsLines(b) {
+  const city = b.pouName || b.pou_name || '';
+  const course = b.courseName || b.course_name || 'ICITSS / AICITSS';
+  const dates = [b.fromDate || b.from_date, b.toDate || b.to_date].filter(Boolean).map(displayDate);
+  const time = displayTime(b.batchTime || b.batch_time);
+  const openFor = b.openFor || b.open_for;
+  const seats = b.seatsLabel ?? seatCount(b.availableSeats ?? b.last_seats ?? 0);
   const lines = [
-    `<b>Batch:</b> <code>${escapeTgHtml(batchNo)}</code>`,
-    `<b>Seats:</b> <b>${escapeTgHtml(seats)}</b>`,
-    `<b>City:</b> ${escapeTgHtml(city)}`,
-    `<b>Course:</b> ${escapeTgHtml(course)}`,
+    `<b>${escapeTgHtml(seats)}</b>${city ? ' · ' + escapeTgHtml(city) : ''}`,
+    escapeTgHtml(course),
+    '',
   ];
-  if (time) lines.push(`<b>Timing:</b> ${escapeTgHtml(time)}`);
-  if (from || to) lines.push(`<b>Dates:</b> ${escapeTgHtml(from)}${to ? ` → ${escapeTgHtml(to)}` : ''}`);
-  if (openFor) lines.push(`<b>Open For:</b> ${escapeTgHtml(openFor)}`);
+  if (dates.length) lines.push(`📅 ${escapeTgHtml(dates.join(' – '))}`);
+  if (time) lines.push(`🕒 ${escapeTgHtml(time)}`);
+  if (openFor) lines.push(`Open to ${escapeTgHtml(openFor)}`);
+  lines.push(`Batch <code>${escapeTgHtml(b.batchNo || b.batch_no || '-')}</code>`);
   return lines.join('\n');
 }
 
 export function formatSpomDetailsLines(ev) {
-  const city = ev.cityName || 'SPOM City';
-  const centre = ev.centreName || `Centre ${ev.centreId || ''}`;
-  const seats = Number(ev.newSeats ?? 0);
-  const prev = ev.prevSeats !== null && ev.prevSeats !== undefined ? Number(ev.prevSeats) : null;
-  const seatsLabel = prev !== null ? `${prev} → ${seats} seats` : `${seats} seats`;
-
+  const place = [ev.cityName, ev.stateName].filter(Boolean).join(', ');
   const lines = [
-    `<b>Exam Date:</b> <code>${escapeTgHtml(ev.examDate || '-')}</code>`,
-    `<b>Available Seats:</b> <b>${escapeTgHtml(seatsLabel)}</b>`,
-    `<b>City:</b> ${escapeTgHtml(city)}${ev.stateName ? ` (${escapeTgHtml(ev.stateName)})` : ''}`,
-    `<b>Test Centre:</b> ${escapeTgHtml(centre)}`,
+    `<b>${escapeTgHtml(seatChange(ev))}</b> · ${escapeTgHtml(place || 'SPOM')}`,
+    `📅 <b>${escapeTgHtml(displayDate(ev.examDate))}</b>`,
+    '',
+    escapeTgHtml(ev.centreName || 'Centre ' + ev.centreId),
   ];
-  if (ev.address) lines.push(`<b>Address:</b> ${escapeTgHtml(ev.address)}`);
-  if (Array.isArray(ev.timeSlots) && ev.timeSlots.length) {
-    const slotStr = ev.timeSlots
-      .map((s) => `${escapeTgHtml(s.timeSlot)}: <b>${s.availableSeats}</b>`)
-      .join(' · ');
-    lines.push(`<b>Time Slots:</b> ${slotStr}`);
+  if (ev.address) lines.push(escapeTgHtml(ev.address));
+  if (ev.timeSlots?.length) {
+    lines.push('', '<b>Exam times</b>');
+    for (const slot of ev.timeSlots) {
+      const label = slot.availableSeats > 0 ? seatCount(slot.availableSeats) : 'Full';
+      lines.push(`• ${escapeTgHtml(slot.timeSlot)} · <b>${escapeTgHtml(label)}</b>`);
+    }
   } else if (ev.slotCount) {
-    lines.push(`<b>Slots on Date:</b> ${ev.openSlotCount ?? 0} open / ${ev.slotCount} total`);
+    lines.push(`${ev.openSlotCount ?? 0} of ${ev.slotCount} time slots open`);
   }
   return lines.join('\n');
+}
+
+export function telegramAlertButtons(event) {
+  const spom = String(event.eventType || '').startsWith('SPOM_');
+  const rows = [[{ text: spom ? 'Open SPOM portal' : 'Open ICAI registration', url: spom ? SPOM_URL : ICAI_URL }]];
+  const action = spom
+    ? event.stateId && event.cityId && String(event.countryId || '1') === '1' && `a:s:ref:${event.stateId}:${event.cityId}`
+    : event.regionId && event.pouId && event.courseId && `a:w:ref:${event.regionId}:${event.pouId}:${event.courseId}`;
+  const controls = [];
+  if (action && new TextEncoder().encode(action).length <= 64) {
+    controls.push({ text: 'Check seats', callback_data: action });
+  }
+  controls.push({ text: 'My watchlist', callback_data: 'a:m:list' });
+  rows.push(controls);
+  return { inline_keyboard: rows };
 }
 
 export function formatAlertContent(event) {
@@ -66,20 +82,20 @@ export function formatAlertContent(event) {
     const city = event.cityName || 'SPOM City';
     const centre = event.centreName || 'Test Centre';
     const dateStr = event.examDate || '';
-    let emoji = '📊';
+    let heading = '📊 SPOM seats changed';
     let title = `SPOM Seats Updated (${prev} → ${seats}) — ${centre}`;
     let body = `${city} • ${dateStr} • ${seats} seats available`;
 
     if (event.eventType === 'SPOM_NEW_SLOT') {
-      emoji = '🗓️';
+      heading = seats ? '🟢 New SPOM date' : '🔒 New SPOM date · Full';
       title = `SPOM Slot Opened (${seats} seats) — ${centre}`;
       body = `${city} • ${dateStr} • ${seats} seats across ${event.slotCount || 1} slot(s)`;
     } else if (event.eventType === 'SPOM_SEAT_REOPENED') {
-      emoji = '🚨';
+      heading = '🟢 SPOM seats reopened';
       title = `SPOM Seats Available (${seats} left) — ${centre}`;
       body = `${city} • ${dateStr} went 0 → ${seats} seats!`;
     } else if (event.eventType === 'SPOM_FULL') {
-      emoji = '🔒';
+      heading = '🔒 SPOM date full';
       title = `SPOM Slot Full (0 seats) — ${centre}`;
       body = `${city} • ${dateStr} at ${centre} is now full (0 seats).`;
     }
@@ -97,11 +113,10 @@ export function formatAlertContent(event) {
     };
 
     const telegramHtml = [
-      `${emoji} <b>${escapeTgHtml(title)}</b>`,
-      '',
+      `<b>${heading}</b>`,
       formatSpomDetailsLines(event),
       '',
-      `🔗 <a href="${SPOM_URL}">Book SPOM Slot on ICAI Portal</a>`,
+      `🔗 <a href="${SPOM_URL}">Check SPOM availability</a>`,
     ].join('\n');
 
     return { pushPayload, telegramHtml, title, body };
@@ -112,22 +127,22 @@ export function formatAlertContent(event) {
 
   let title;
   let body;
-  let emoji;
+  let heading;
 
   if (event.eventType === 'NEW_BATCH') {
-    emoji = '🆕';
+    heading = '🆕 New batch';
     title = `New Batch Opened — ${city}`;
     body = `${event.batchNo} • ${course} • ${seats} seats (${event.fromDate} to ${event.toDate}, ${event.batchTime})`;
   } else if (event.eventType === 'SEAT_REOPENED') {
-    emoji = '🚨';
+    heading = '🟢 Seats Reopened';
     title = `Seats Reopened (${seats} left) — ${city}`;
     body = `${event.batchNo} went 0 → ${seats} seats! ${course} (${event.fromDate})`;
   } else if (event.eventType === 'BATCH_FULL') {
-    emoji = '🔒';
+    heading = '🔒 Batch full';
     title = `Batch Full (0 seats) — ${city}`;
     body = `${event.batchNo} (${course}) now has 0 seats.`;
   } else {
-    emoji = '📊';
+    heading = '📊 Seats changed';
     title = `Seats Updated (${prev} → ${seats}) — ${city}`;
     body = `${event.batchNo} (${course}) now has ${seats} available seats.`;
   }
@@ -144,7 +159,7 @@ export function formatAlertContent(event) {
     timestamp: event.createdAt,
   };
 
-  const seatsLabel = prev !== null ? `${prev} → ${seats} seats` : `${seats} seats`;
+  const seatsLabel = seatChange(event);
   const detailLines = formatBatchDetailsLines({
     ...event,
     pouName: city,
@@ -153,14 +168,28 @@ export function formatAlertContent(event) {
   });
 
   const telegramHtml = [
-    `${emoji} <b>${escapeTgHtml(title)}</b>`,
-    '',
+    `<b>${heading}</b>`,
     detailLines,
     '',
-    `🔗 <a href="${ICAI_URL}">Open ICAI Registration</a>`,
+    `🔗 <a href="${ICAI_URL}">Check batch availability</a>`,
   ].join('\n');
 
   return { pushPayload, telegramHtml, title, body };
+}
+
+export function isPrivateTelegramChat(chatId) {
+  // Telegram user IDs are positive. Reject channel handles, groups and legacy channel rows.
+  return /^[1-9][0-9]*$/.test(String(chatId));
+}
+
+export function privateAlertRecipients(subscribers, matchedProfiles) {
+  const recipients = new Set();
+  for (const sub of subscribers) {
+    if (sub.profile_id && matchedProfiles.has(sub.profile_id) && isPrivateTelegramChat(sub.chat_id)) {
+      recipients.add(String(sub.chat_id));
+    }
+  }
+  return recipients;
 }
 
 export function matchesSubscriberScope(scope, event, subscriberProfileId = '') {
@@ -348,20 +377,23 @@ export async function editTelegramMessage(botToken, chatId, messageId, htmlText,
 }
 
 export async function setTelegramCommands(botToken) {
-  if (!botToken) return;
-  await fetch(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
+  if (!botToken) return false;
+  const response = await fetch(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       commands: [
-        { command: 'start', description: 'Open main menu & active alert summary' },
+        { command: 'start', description: 'Activate alerts and open the menu' },
+        { command: 'menu', description: 'Open the main menu' },
         { command: 'watch', description: 'Find batches or monitor new launches in a city' },
         { command: 'spom', description: 'Monitor SPOM exam slots by city or test centre' },
-        { command: 'list', description: 'View or remove Currently Monitoring, City & SPOM alerts' },
-        { command: 'stop', description: 'Pause all personal Telegram alerts' },
+        { command: 'list', description: 'View or remove watches' },
+        { command: 'help', description: 'How to set up and manage alerts' },
+        { command: 'stop', description: 'Pause Telegram alerts until you send /start' },
       ],
     }),
-  }).catch(() => {});
+  });
+  return response.ok && (await response.json()).ok === true;
 }
 
 export async function fetchTelegramBotInfo(botToken) {
